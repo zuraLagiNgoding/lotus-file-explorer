@@ -542,6 +542,17 @@ export component GridView inherits FileViewBase {
     property <int> first-row: max(0, floor((-sv.viewport-y - pad) / tile-h));
     property <int> visible-rows: ceil(sv.visible-height / tile-h) + 2;
     out property <int> page-items: max(1, floor(sv.visible-height / tile-h)) * columns;
+    callback visible-range-changed(first: int, last: int);
+
+    changed first-row => {
+        root.visible-range-changed(max(0, root.first-row * root.columns), max(0, (root.first-row + root.visible-rows) * root.columns));
+    }
+    changed visible-rows => {
+        root.visible-range-changed(max(0, root.first-row * root.columns), max(0, (root.first-row + root.visible-rows) * root.columns));
+    }
+    changed columns => {
+        root.visible-range-changed(max(0, root.first-row * root.columns), max(0, (root.first-row + root.visible-rows) * root.columns));
+    }
 
     public function reset-scroll() { sv.viewport-y = 0; }
     public function ensure-visible(index: int) {
@@ -1940,6 +1951,7 @@ export component PaneView inherits Rectangle {
     callback recent-activated(path: string);
     callback recent-context(path: string, x: length, y: length);
     callback sidebar-context(key: string, x: length, y: length);
+    callback grid-visible-range-changed(first: int, last: int);
 
     public function reset-scroll() {
         details.reset-scroll();
@@ -2131,6 +2143,7 @@ export component PaneView inherits Rectangle {
                 marquee-ended => { root.marquee-ended(); }
                 rename-committed(t) => { root.rename-committed(t); }
                 rename-cancelled => { root.rename-cancelled(); }
+                visible-range-changed(first, last) => { root.grid-visible-range-changed(first, last); }
             }
             home := HomeView {
                 visible: root.page != 0;

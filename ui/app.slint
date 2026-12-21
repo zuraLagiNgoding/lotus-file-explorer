@@ -170,6 +170,7 @@ export component AppWindow inherits Window {
     callback recent-activated(path: string);
     callback recent-context(path: string, x: length, y: length);
     callback sidebar-context(key: string, x: length, y: length);
+    callback grid-visible-range-changed(pane: int, first: int, last: int);
     callback dialog-accepted();
     /// Returns true when the key text was used to jump to an item.
     callback type-ahead(text: string) -> bool;
@@ -926,6 +927,7 @@ export component AppWindow inherits Window {
                                 recent-activated(path) => { root.recent-activated(path); }
                                 recent-context(path, x, y) => { keys.focus(); root.recent-context(path, x, y); }
                                 sidebar-context(path, x, y) => { keys.focus(); root.sidebar-context(path, x, y); }
+                                grid-visible-range-changed(first, last) => { root.grid-visible-range-changed(0, first, last); }
                             }
 
                             // Draggable tree divider 0
@@ -1009,6 +1011,7 @@ export component AppWindow inherits Window {
                                 recent-activated(path) => { root.recent-activated(path); }
                                 recent-context(path, x, y) => { keys.focus(); root.recent-context(path, x, y); }
                                 sidebar-context(path, x, y) => { keys.focus(); root.sidebar-context(path, x, y); }
+                                grid-visible-range-changed(first, last) => { root.grid-visible-range-changed(1, first, last); }
                             }
 
                             // Draggable tree divider 1
@@ -1092,6 +1095,7 @@ export component AppWindow inherits Window {
                                 recent-activated(path) => { root.recent-activated(path); }
                                 recent-context(path, x, y) => { keys.focus(); root.recent-context(path, x, y); }
                                 sidebar-context(path, x, y) => { keys.focus(); root.sidebar-context(path, x, y); }
+                                grid-visible-range-changed(first, last) => { root.grid-visible-range-changed(2, first, last); }
                             }
 
                             // Draggable tree divider 2
@@ -1175,6 +1179,7 @@ export component AppWindow inherits Window {
                                 recent-activated(path) => { root.recent-activated(path); }
                                 recent-context(path, x, y) => { keys.focus(); root.recent-context(path, x, y); }
                                 sidebar-context(path, x, y) => { keys.focus(); root.sidebar-context(path, x, y); }
+                                grid-visible-range-changed(first, last) => { root.grid-visible-range-changed(3, first, last); }
                             }
 
                             // Split drop placeholder overlay (responsive per-pane half from Rust)

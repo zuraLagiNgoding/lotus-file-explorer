@@ -18,7 +18,7 @@ use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHGetImageList,
     SHFILEINFOW, SHGFI_DISPLAYNAME, SHGFI_FLAGS, SHGFI_SYSICONINDEX, SHGFI_TYPENAME,
-    SHGFI_USEFILEATTRIBUTES, SHIL_EXTRALARGE, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+    SHGFI_USEFILEATTRIBUTES, SHIL_EXTRALARGE, SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
@@ -127,7 +127,7 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<RgbaImage> {
                     cx: size as i32,
                     cy: size as i32,
                 },
-                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+                SIIGBF_THUMBNAILONLY,
             )
             .ok()?;
         let image = bitmap_pixels(bitmap);

@@ -14,8 +14,8 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::win::icons::{self, RgbaImage};
 
-/// Maximum number of thumbnails kept in memory (~40 KB each at 96 px).
-const THUMB_CACHE_CAPACITY: usize = 600;
+/// Maximum number of thumbnails kept in memory (~64 KB each at 128 px).
+const THUMB_CACHE_CAPACITY: usize = 200;
 /// Requested thumbnail edge length in physical pixels.
 pub const THUMB_SIZE: u32 = 128;
 
@@ -123,14 +123,27 @@ fn thumb_cache() -> &'static Mutex<ThumbCache> {
 /// Cached or freshly generated thumbnail. Background thread with COM only.
 pub fn thumbnail(path: &Path, modified: Option<SystemTime>) -> Option<Arc<RgbaImage>> {
     let key = (path.to_path_buf(), modified);
-    if let Some(hit) = thumb_cache().lock().unwrap().map.get(&key).cloned() {
-        return Some(hit);
+    {
+        let mut cache = thumb_cache().lock().unwrap();
+        if let Some(hit) = cache.map.get(&key).cloned() {
+            // Move hit to the back so eviction is true LRU.
+            if cache.order.back() != Some(&key) {
+                if let Some(pos) = cache.order.iter().position(|k| k == &key) {
+                    cache.order.remove(pos);
+                }
+                cache.order.push_back(key);
+            }
+            return Some(hit);
+        }
     }
     let image = Arc::new(icons::thumbnail(path, THUMB_SIZE)?);
     let mut cache = thumb_cache().lock().unwrap();
-    if cache.map.insert(key.clone(), image.clone()).is_none() {
-        cache.order.push_back(key);
+    if cache.map.insert(key.clone(), image.clone()).is_some() {
+        if let Some(pos) = cache.order.iter().position(|k| k == &key) {
+            cache.order.remove(pos);
+        }
     }
+    cache.order.push_back(key);
     while cache.order.len() > THUMB_CACHE_CAPACITY {
         if let Some(old) = cache.order.pop_front() {
             cache.map.remove(&old);

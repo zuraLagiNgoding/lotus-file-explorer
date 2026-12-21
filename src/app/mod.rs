@@ -33,8 +33,10 @@ use crate::win::shell::{self, DriveInfo};
 use crate::win::{self, ComGuard, OwnerWindow};
 use crate::{AppWindow, PaneRect, TabItem};
 
-/// Thumbnails are generated for at most this many files per folder.
-const MAX_THUMBNAILS_PER_FOLDER: usize = 2000;
+/// Maximum thumbnails retained as `slint::Image` inside one tab.
+const MAX_TAB_THUMBS: usize = 200;
+/// Extra items prefetched before and after the visible Grid viewport.
+const THUMB_PREFETCH_ITEMS: usize = 24;
 /// Opening more files than this at once requires the user to do it in batches.
 const MAX_FILES_TO_OPEN: usize = 16;
 
@@ -769,27 +771,32 @@ impl Controller {
         }
     }
 
-    /// Generates thumbnails for image/video files when `(group, pane)` shows a grid.
+    /// Generates thumbnails for visible image/video files (plus a small prefetch
+    /// margin) when `(group, pane)` shows a grid.
     pub(super) fn request_thumbnails(&mut self, group: usize, pane: usize) {
         let Some(tab) = self.pane_mut(group, pane) else {
             return;
         };
-        if tab.view_mode != ViewMode::Grid || tab.thumbs_requested || tab.loading {
+        if tab.view_mode != ViewMode::Grid || tab.loading || tab.view.is_empty() {
             return;
         }
-        tab.thumbs_requested = true;
-        let jobs: Vec<(usize, PathBuf, Option<std::time::SystemTime>)> = tab
-            .view
+        let len = tab.view.len();
+        let (vis_first, vis_last) = tab.visible_range;
+        let start = vis_first.saturating_sub(THUMB_PREFETCH_ITEMS).min(len);
+        let end = vis_last.saturating_add(THUMB_PREFETCH_ITEMS).min(len);
+        let jobs: Vec<(usize, PathBuf, Option<std::time::SystemTime>)> = tab.view[start..end]
             .iter()
             .map(|&i| (i, &tab.entries[i]))
-            .filter(|(_, e)| !e.is_dir && media::has_thumbnail(&e.ext))
-            .take(MAX_THUMBNAILS_PER_FOLDER)
+            .filter(|(i, e)| !e.is_dir && media::has_thumbnail(&e.ext) && !tab.thumbs.contains_key(i))
             .map(|(i, e)| (i, e.path.clone(), e.modified))
             .collect();
         if jobs.is_empty() {
             return;
         }
-        let (tab_id, generation, cancel) = (tab.id, tab.generation, tab.cancel.clone());
+        tab.thumbs_requested = true;
+        tab.thumb_cancel.cancel();
+        tab.thumb_cancel = crate::fs_scan::CancelToken::default();
+        let (tab_id, generation, cancel) = (tab.id, tab.generation, tab.thumb_cancel.clone());
         self.spawn_bg(move || {
             let mut batch: Vec<(usize, Arc<RgbaImage>)> = Vec::new();
             for (i, path, modified) in jobs {
@@ -799,7 +806,7 @@ impl Controller {
                 if let Some(image) = media::thumbnail(&path, modified) {
                     batch.push((i, image));
                 }
-                if batch.len() >= 12 {
+                if batch.len() >= 8 {
                     let ready = std::mem::take(&mut batch);
                     post(move |c| c.thumbnails_ready(tab_id, generation, ready));
                 }
@@ -808,6 +815,20 @@ impl Controller {
                 post(move |c| c.thumbnails_ready(tab_id, generation, batch));
             }
         });
+    }
+
+    pub(super) fn grid_visible_range_changed(&mut self, pane: usize, first: usize, last: usize) {
+        let active = self.active;
+        let Some(tab) = self.pane_mut(active, pane) else {
+            return;
+        };
+        let next = (first, last.max(first));
+        if tab.visible_range == next {
+            return;
+        }
+        tab.visible_range = next;
+        tab.thumbs_requested = false;
+        self.request_thumbnails(active, pane);
     }
 
     fn thumbnails_ready(
@@ -822,13 +843,14 @@ impl Controller {
         let Some(tab) = self.tabs.get_mut(group).and_then(|g| g.pane_mut(pane)) else {
             return;
         };
-        if tab.generation != generation {
+        if tab.generation != generation || tab.thumb_cancel.is_cancelled() {
             return;
         }
         for (entry, pixels) in images {
             tab.thumbs.insert(entry, media::to_image(&pixels));
             tab.refresh_entry(entry, &self.opts);
         }
+        tab.trim_thumbs(MAX_TAB_THUMBS);
     }
 
     /// Loads drives, recent files, and native icons for sidebar / Home places.
@@ -949,6 +971,11 @@ impl Controller {
             if self.marquee_capturing {
                 self.marquee_capturing = false;
                 win::system::set_mouse_capture(self.owner, false);
+            }
+            // Release thumbnail images held by the outgoing tab; they reload
+            // quickly from the global LRU cache when returning.
+            for pane in self.tabs[self.active].panes_mut() {
+                pane.release_thumbs();
             }
             self.active = index;
             self.save_session();
@@ -1762,6 +1789,9 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_recent_activated(|path: SharedString| with(|c| c.recent_activated(&path)));
     ui.on_recent_context(|path: SharedString, x, y| with(|c| c.recent_context(&path, x, y)));
     ui.on_sidebar_context(|key: SharedString, x, y| with(|c| c.sidebar_context(&key, x, y)));
+    ui.on_grid_visible_range_changed(|pane, first, last| {
+        with(|c| c.grid_visible_range_changed(pane as usize, first.max(0) as usize, last.max(0) as usize))
+    });
     ui.on_dialog_accepted(|| with(|c| c.dialog_accepted()));
     ui.on_type_ahead(|text: SharedString| {
         let mut used = false;

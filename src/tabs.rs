@@ -685,6 +685,8 @@ pub struct Tab {
     /// Incremented for every listing request; stale results are dropped.
     pub generation: u64,
     pub cancel: CancelToken,
+    pub thumb_cancel: CancelToken,
+    pub visible_range: (usize, usize),
     pub watch: WatchHandle,
     pub thumbs_requested: bool,
     /// Path to select and scroll to once the next listing arrives (e.g. a new folder).
@@ -727,6 +729,8 @@ impl Tab {
             error: None,
             generation: 0,
             cancel: CancelToken::default(),
+            thumb_cancel: CancelToken::default(),
+            visible_range: (0, 64),
             watch: WatchHandle::default(),
             thumbs_requested: false,
             pending_select: None,
@@ -782,7 +786,9 @@ impl Tab {
     /// Starts a new listing request: cancels the previous one and clears state.
     pub fn begin_listing(&mut self, keep_selection: bool) -> (u64, CancelToken) {
         self.cancel.cancel();
+        self.thumb_cancel.cancel();
         self.cancel = CancelToken::default();
+        self.thumb_cancel = CancelToken::default();
         self.generation += 1;
         self.loading = true;
         self.error = None;
@@ -797,6 +803,7 @@ impl Tab {
 
     pub fn clear_listing(&mut self) {
         self.search_cancel.cancel();
+        self.thumb_cancel.cancel();
         self.searching = false;
         self.search_seen.clear();
         self.entries.clear();
@@ -804,10 +811,42 @@ impl Tab {
         self.view.clear();
         self.row_of.clear();
         self.thumbs.clear();
+        self.visible_range = (0, 64);
         self.anchor = None;
         self.focus = None;
         self.marquee_base.clear();
         self.model.set_vec(Vec::new());
+    }
+
+    /// Releases cached `slint::Image` thumbnails (e.g. when switching away from a tab).
+    /// They reload cheaply from the global LRU cache when the tab is shown again.
+    pub fn release_thumbs(&mut self) {
+        self.thumb_cancel.cancel();
+        self.thumb_cancel = CancelToken::default();
+        self.thumbs.clear();
+        self.thumbs_requested = false;
+    }
+
+    /// Evicts thumbnails farthest from `visible_range` so `thumbs` stays bounded.
+    pub fn trim_thumbs(&mut self, max_len: usize) {
+        if self.thumbs.len() <= max_len {
+            return;
+        }
+        let center = (self.visible_range.0 + self.visible_range.1) / 2;
+        let mut by_dist: Vec<(usize, usize)> = self
+            .thumbs
+            .keys()
+            .map(|&entry_idx| {
+                let row = self.row_of.get(entry_idx).copied().unwrap_or(0);
+                let dist = row.abs_diff(center);
+                (dist, entry_idx)
+            })
+            .collect();
+        by_dist.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        let excess = self.thumbs.len() - max_len;
+        for (_, idx) in by_dist.into_iter().take(excess) {
+            self.thumbs.remove(&idx);
+        }
     }
 
     /// Resets any previous deep-search entries and starts a new search generation.

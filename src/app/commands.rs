@@ -534,7 +534,7 @@ impl Controller {
 
     pub fn item_drag_started(&mut self, row: usize) {
         self.last_click = None;
-        if row >= self.tab().view.len() {
+        if row >= self.tab().view_len() {
             return;
         }
         let already_selected = self.tab().entry_at_row(row).is_some_and(|e| e.selected);

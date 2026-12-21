@@ -1,6 +1,7 @@
 //! Per-tab state: location, history, directory listing, the filtered/sorted
 //! view of it, and selection. Lives on the UI thread only.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -8,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use slint::{Image, Model, VecModel};
+use slint::{Image, Model, ModelNotify, ModelTracker};
 
 use crate::config::ViewMode;
 use crate::format::{format_size, natural_cmp};
@@ -651,22 +652,106 @@ pub struct ViewOptions {
 
 const NO_ROW: usize = usize::MAX;
 
-pub struct Tab {
-    pub id: u64,
-    pub location: Location,
-    back: Vec<Location>,
-    forward: Vec<Location>,
-
+/// Shared backing state for a tab's lazy Slint `Model`. Only visible rows are
+/// materialized into `FileItem` structs inside `Model::row_data`.
+#[derive(Default)]
+pub struct FileListData {
     pub entries: Vec<FsEntry>,
     /// Number of direct children of the current folder at the start of `entries`.
     /// Entries at `base_count..` are deep search matches from subdirectories.
     pub base_count: usize,
     /// Indices into `entries`, filtered and sorted; one per model row.
     pub view: Vec<usize>,
+    pub thumbs: HashMap<usize, Image>,
+    pub folder: Option<PathBuf>,
+    pub cut: HashSet<PathBuf>,
+}
+
+pub struct FileListModel {
+    data: RefCell<FileListData>,
+    notify: ModelNotify,
+}
+
+impl FileListModel {
+    fn new(folder: Option<PathBuf>) -> Self {
+        FileListModel {
+            data: RefCell::new(FileListData {
+                folder,
+                ..Default::default()
+            }),
+            notify: ModelNotify::default(),
+        }
+    }
+
+    fn build_item(data: &FileListData, index: usize) -> FileItem {
+        let e = &data.entries[index];
+        let thumb = data.thumbs.get(&index).cloned();
+        let detail = if index >= data.base_count {
+            match (&data.folder, e.path.parent()) {
+                (Some(root), Some(parent)) if parent != root => parent
+                    .strip_prefix(root)
+                    .unwrap_or(parent)
+                    .to_string_lossy()
+                    .into_owned(),
+                (None, Some(parent)) => parent.to_string_lossy().into_owned(),
+                _ => String::new(),
+            }
+        } else {
+            String::new()
+        };
+        let modified_text = e
+            .modified
+            .map(crate::win::system::format_datetime)
+            .unwrap_or_default();
+        FileItem {
+            name: e.name.as_str().into(),
+            path: e.path.to_string_lossy().as_ref().into(),
+            is_dir: e.is_dir,
+            type_name: e.type_name.as_ref().into(),
+            size_text: if e.is_dir {
+                "".into()
+            } else {
+                format_size(e.size).into()
+            },
+            modified_text: modified_text.into(),
+            icon: media::icon_image(e.icon),
+            has_thumb: thumb.is_some(),
+            thumb: thumb.unwrap_or_default(),
+            selected: e.selected,
+            dimmed: e.hidden || data.cut.contains(&e.path),
+            usage: 0.0,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl Model for FileListModel {
+    type Data = FileItem;
+
+    fn row_count(&self) -> usize {
+        self.data.borrow().view.len()
+    }
+
+    fn row_data(&self, row: usize) -> Option<Self::Data> {
+        let data = self.data.borrow();
+        let &index = data.view.get(row)?;
+        Some(Self::build_item(&data, index))
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub location: Location,
+    back: Vec<Location>,
+    forward: Vec<Location>,
+
     /// Inverse of `view`: entry index -> row (or NO_ROW).
     row_of: Vec<usize>,
-    pub thumbs: HashMap<usize, Image>,
-    pub model: Rc<VecModel<FileItem>>,
+    pub model: Rc<FileListModel>,
 
     pub anchor: Option<usize>,
     pub focus: Option<usize>,
@@ -703,17 +788,14 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(id: u64, location: Location, view_mode: ViewMode) -> Tab {
+        let folder = location.folder().map(PathBuf::from);
         Tab {
             id,
             location,
             back: Vec::new(),
             forward: Vec::new(),
-            entries: Vec::new(),
-            base_count: 0,
-            view: Vec::new(),
             row_of: Vec::new(),
-            thumbs: HashMap::new(),
-            model: Rc::new(VecModel::default()),
+            model: Rc::new(FileListModel::new(folder)),
             anchor: None,
             focus: None,
             marquee_base: HashSet::new(),
@@ -745,17 +827,21 @@ impl Tab {
 
     pub fn go_to(&mut self, location: Location) {
         if location != self.location {
+            let folder = location.folder().map(PathBuf::from);
             let previous = std::mem::replace(&mut self.location, location);
             self.back.push(previous);
             self.forward.clear();
+            self.model.data.borrow_mut().folder = folder;
         }
     }
 
     pub fn go_back(&mut self) -> bool {
         match self.back.pop() {
             Some(loc) => {
+                let folder = loc.folder().map(PathBuf::from);
                 let current = std::mem::replace(&mut self.location, loc);
                 self.forward.push(current);
+                self.model.data.borrow_mut().folder = folder;
                 true
             }
             None => false,
@@ -765,8 +851,10 @@ impl Tab {
     pub fn go_forward(&mut self) -> bool {
         match self.forward.pop() {
             Some(loc) => {
+                let folder = loc.folder().map(PathBuf::from);
                 let current = std::mem::replace(&mut self.location, loc);
                 self.back.push(current);
+                self.model.data.borrow_mut().folder = folder;
                 true
             }
             None => false,
@@ -806,16 +894,19 @@ impl Tab {
         self.thumb_cancel.cancel();
         self.searching = false;
         self.search_seen.clear();
-        self.entries.clear();
-        self.base_count = 0;
-        self.view.clear();
+        {
+            let mut data = self.model.data.borrow_mut();
+            data.entries.clear();
+            data.base_count = 0;
+            data.view.clear();
+            data.thumbs.clear();
+        }
         self.row_of.clear();
-        self.thumbs.clear();
         self.visible_range = (0, 64);
         self.anchor = None;
         self.focus = None;
         self.marquee_base.clear();
-        self.model.set_vec(Vec::new());
+        self.model.notify.reset();
     }
 
     /// Releases cached `slint::Image` thumbnails (e.g. when switching away from a tab).
@@ -823,17 +914,18 @@ impl Tab {
     pub fn release_thumbs(&mut self) {
         self.thumb_cancel.cancel();
         self.thumb_cancel = CancelToken::default();
-        self.thumbs.clear();
+        self.model.data.borrow_mut().thumbs.clear();
         self.thumbs_requested = false;
     }
 
     /// Evicts thumbnails farthest from `visible_range` so `thumbs` stays bounded.
     pub fn trim_thumbs(&mut self, max_len: usize) {
-        if self.thumbs.len() <= max_len {
+        let mut data = self.model.data.borrow_mut();
+        if data.thumbs.len() <= max_len {
             return;
         }
         let center = (self.visible_range.0 + self.visible_range.1) / 2;
-        let mut by_dist: Vec<(usize, usize)> = self
+        let mut by_dist: Vec<(usize, usize)> = data
             .thumbs
             .keys()
             .map(|&entry_idx| {
@@ -843,9 +935,9 @@ impl Tab {
             })
             .collect();
         by_dist.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-        let excess = self.thumbs.len() - max_len;
+        let excess = data.thumbs.len() - max_len;
         for (_, idx) in by_dist.into_iter().take(excess) {
-            self.thumbs.remove(&idx);
+            data.thumbs.remove(&idx);
         }
     }
 
@@ -855,8 +947,12 @@ impl Tab {
         self.search_cancel = CancelToken::default();
         self.search_gen += 1;
         self.search_seen.clear();
-        self.entries.truncate(self.base_count);
-        self.thumbs.retain(|&idx, _| idx < self.base_count);
+        {
+            let mut data = self.model.data.borrow_mut();
+            let base = data.base_count;
+            data.entries.truncate(base);
+            data.thumbs.retain(|&idx, _| idx < base);
+        }
         self.searching = !self.search.trim().is_empty();
         (self.search_gen, self.search_cancel.clone())
     }
@@ -869,19 +965,21 @@ impl Tab {
         opts: &ViewOptions,
     ) -> Vec<(usize, PathBuf)> {
         let mut precise = Vec::new();
-        for entry in batch {
-            if self.entries[..self.base_count]
-                .iter()
-                .any(|e| e.path == entry.path)
-                || !self.search_seen.insert(entry.path.clone())
-            {
-                continue;
+        {
+            let mut data = self.model.data.borrow_mut();
+            let base = data.base_count;
+            for entry in batch {
+                if data.entries[..base].iter().any(|e| e.path == entry.path)
+                    || !self.search_seen.insert(entry.path.clone())
+                {
+                    continue;
+                }
+                let idx = data.entries.len();
+                if entry.needs_path_icon {
+                    precise.push((idx, entry.path.clone()));
+                }
+                data.entries.push(entry);
             }
-            let idx = self.entries.len();
-            if entry.needs_path_icon {
-                precise.push((idx, entry.path.clone()));
-            }
-            self.entries.push(entry);
         }
         self.rebuild_view(opts);
         precise
@@ -890,26 +988,29 @@ impl Tab {
     /// Replaces the listing. Returns the row to scroll into view (only when a
     /// specific item was requested, e.g. a newly created folder).
     pub fn set_entries(&mut self, entries: Vec<FsEntry>, opts: &ViewOptions) -> Option<usize> {
-        self.base_count = entries.len();
-        self.entries = entries;
-        self.thumbs.clear();
+        {
+            let mut data = self.model.data.borrow_mut();
+            data.base_count = entries.len();
+            data.entries = entries;
+            data.thumbs.clear();
+            if let Some(target) = self.pending_select.as_ref() {
+                if let Some(entry) = data.entries.iter_mut().find(|e| e.path == *target) {
+                    entry.selected = true;
+                }
+            } else if !self.pending_select_set.is_empty() {
+                let set = std::mem::take(&mut self.pending_select_set);
+                for entry in &mut data.entries {
+                    if set.contains(&entry.path) {
+                        entry.selected = true;
+                    }
+                }
+            }
+        }
+        let scroll_to_target = self.pending_select.take().is_some();
         self.loading = false;
         self.error = None;
         self.anchor = None;
         self.focus = None;
-        let scroll_to_target = self.pending_select.is_some();
-        if let Some(target) = self.pending_select.take() {
-            if let Some(entry) = self.entries.iter_mut().find(|e| e.path == target) {
-                entry.selected = true;
-            }
-        } else if !self.pending_select_set.is_empty() {
-            let set = std::mem::take(&mut self.pending_select_set);
-            for entry in &mut self.entries {
-                if set.contains(&entry.path) {
-                    entry.selected = true;
-                }
-            }
-        }
         self.rebuild_view(opts);
         if scroll_to_target {
             self.focus
@@ -918,133 +1019,190 @@ impl Tab {
         }
     }
 
-    /// Recomputes filter + sort and replaces the model contents.
+    /// Recomputes filter + sort and notifies the lazy Slint model.
     pub fn rebuild_view(&mut self, opts: &ViewOptions) {
         let terms = crate::fs_scan::parse_search_terms(&self.search);
-        self.view = (0..self.entries.len())
-            .filter(|&i| {
-                let e = &self.entries[i];
-                (opts.show_hidden || !e.hidden)
-                    && crate::fs_scan::matches_search_terms(&e.name, &terms)
-            })
-            .collect();
-        // Selection of filtered-out items is dropped.
-        let visible: HashSet<usize> = self.view.iter().copied().collect();
-        for (i, e) in self.entries.iter_mut().enumerate() {
-            if !visible.contains(&i) {
-                e.selected = false;
+        let first_selected = {
+            let mut data = self.model.data.borrow_mut();
+            data.folder = self.location.folder().map(PathBuf::from);
+            data.cut.clone_from(&opts.cut);
+            let mut view: Vec<usize> = (0..data.entries.len())
+                .filter(|&i| {
+                    let e = &data.entries[i];
+                    (opts.show_hidden || !e.hidden)
+                        && crate::fs_scan::matches_search_terms(&e.name, &terms)
+                })
+                .collect();
+            // Selection of filtered-out items is dropped.
+            let visible: HashSet<usize> = view.iter().copied().collect();
+            for (i, e) in data.entries.iter_mut().enumerate() {
+                if !visible.contains(&i) {
+                    e.selected = false;
+                }
             }
-        }
-        sort_view(&self.entries, &mut self.view, self.sort, self.ascending);
-        self.row_of = vec![NO_ROW; self.entries.len()];
-        for (row, &i) in self.view.iter().enumerate() {
-            self.row_of[i] = row;
-        }
-        let items: Vec<FileItem> = self.view.iter().map(|&i| self.item(i, opts)).collect();
-        self.model.set_vec(items);
+            sort_view(&data.entries, &mut view, self.sort, self.ascending);
+            self.row_of = vec![NO_ROW; data.entries.len()];
+            for (row, &i) in view.iter().enumerate() {
+                self.row_of[i] = row;
+            }
+            let first_selected = view.iter().position(|&i| data.entries[i].selected);
+            data.view = view;
+            first_selected
+        };
+        self.model.notify.reset();
         // Keep keyboard navigation anchored on the selection after a re-sort,
         // filter change, or background refresh.
-        let first_selected = self.view.iter().position(|&i| self.entries[i].selected);
         self.anchor = first_selected;
         self.focus = first_selected;
     }
 
-    fn item(&self, index: usize, opts: &ViewOptions) -> FileItem {
-        let e = &self.entries[index];
-        let thumb = self.thumbs.get(&index).cloned();
-        let detail = if index >= self.base_count {
-            match (self.location.folder(), e.path.parent()) {
-                (Some(root), Some(parent)) if parent != root => parent
-                    .strip_prefix(root)
-                    .unwrap_or(parent)
-                    .to_string_lossy()
-                    .into_owned(),
-                (None, Some(parent)) => parent.to_string_lossy().into_owned(),
-                _ => String::new(),
-            }
-        } else {
-            String::new()
-        };
-        FileItem {
-            name: e.name.as_str().into(),
-            path: e.path.to_string_lossy().as_ref().into(),
-            is_dir: e.is_dir,
-            type_name: e.type_name.as_ref().into(),
-            size_text: if e.is_dir {
-                "".into()
-            } else {
-                format_size(e.size).into()
-            },
-            modified_text: e.modified_text.as_str().into(),
-            icon: media::icon_image(e.icon),
-            has_thumb: thumb.is_some(),
-            thumb: thumb.unwrap_or_default(),
-            selected: e.selected,
-            dimmed: e.hidden || opts.cut.contains(&e.path),
-            usage: 0.0,
-            detail: detail.into(),
-        }
-    }
-
     /// Refreshes one row after its entry changed (icon, thumbnail, selection).
     pub fn refresh_entry(&self, index: usize, opts: &ViewOptions) {
+        self.model.data.borrow_mut().cut.clone_from(&opts.cut);
         if let Some(&row) = self.row_of.get(index) {
             if row != NO_ROW {
-                self.model.set_row_data(row, self.item(index, opts));
+                self.model.notify.row_changed(row);
             }
         }
     }
 
     pub fn refresh_all_rows(&self, opts: &ViewOptions) {
-        for (row, &i) in self.view.iter().enumerate() {
-            self.model.set_row_data(row, self.item(i, opts));
+        self.model.data.borrow_mut().cut.clone_from(&opts.cut);
+        self.model.notify.reset();
+    }
+
+    // ---- Model access helpers --------------------------------------------
+
+    pub fn view_len(&self) -> usize {
+        self.model.data.borrow().view.len()
+    }
+
+    pub fn base_count(&self) -> usize {
+        self.model.data.borrow().base_count
+    }
+
+    pub fn set_entry_icon(&mut self, index: usize, icon: i32) {
+        if let Some(e) = self.model.data.borrow_mut().entries.get_mut(index) {
+            e.icon = icon;
         }
+    }
+
+    pub fn insert_thumb(&mut self, index: usize, image: Image) {
+        self.model.data.borrow_mut().thumbs.insert(index, image);
+    }
+
+    pub fn thumb_of_path(&self, path: &std::path::Path) -> Option<Image> {
+        let data = self.model.data.borrow();
+        let idx = data.entries.iter().position(|e| e.path == path)?;
+        data.thumbs.get(&idx).cloned()
+    }
+
+    pub fn clear_entry_selections(&mut self) {
+        for e in &mut self.model.data.borrow_mut().entries {
+            e.selected = false;
+        }
+    }
+
+    /// Returns thumbnail jobs for `start..end` (clamped to `view.len()`).
+    pub fn thumbnail_jobs(
+        &self,
+        start: usize,
+        end: usize,
+    ) -> Vec<(usize, PathBuf, Option<std::time::SystemTime>)> {
+        let data = self.model.data.borrow();
+        let len = data.view.len();
+        let s = start.min(len);
+        let e = end.min(len);
+        data.view[s..e]
+            .iter()
+            .map(|&i| (i, &data.entries[i]))
+            .filter(|(i, entry)| {
+                !entry.is_dir
+                    && media::has_thumbnail(&entry.ext)
+                    && !data.thumbs.contains_key(i)
+            })
+            .map(|(i, entry)| (i, entry.path.clone(), entry.modified))
+            .collect()
+    }
+
+    /// Returns `(total_items, dir_count, file_count, total_file_bytes)` for the current view.
+    pub fn folder_stats(&self) -> (usize, usize, usize, u64) {
+        let data = self.model.data.borrow();
+        let total = data.view.len();
+        let mut dirs = 0usize;
+        let mut bytes = 0u64;
+        for &i in &data.view {
+            let e = &data.entries[i];
+            if e.is_dir {
+                dirs += 1;
+            } else {
+                bytes += e.size;
+            }
+        }
+        (total, dirs, total - dirs, bytes)
+    }
+
+    /// Returns `(row, path, is_dir, name)` for the first selected entry in the view.
+    pub fn first_selected_rename_target(&self) -> Option<(usize, PathBuf, bool, String)> {
+        let data = self.model.data.borrow();
+        let row = (0..data.view.len()).find(|&r| data.entries[data.view[r]].selected)?;
+        let e = &data.entries[data.view[row]];
+        Some((row, e.path.clone(), e.is_dir, e.name.clone()))
     }
 
     // ---- Selection -------------------------------------------------------
 
-    pub fn entry_at_row(&self, row: usize) -> Option<&FsEntry> {
-        self.view.get(row).map(|&i| &self.entries[i])
+    pub fn entry_at_row(&self, row: usize) -> Option<FsEntry> {
+        let data = self.model.data.borrow();
+        data.view.get(row).map(|&i| data.entries[i].clone())
     }
 
     fn set_selected(&mut self, row: usize, selected: bool) {
-        let Some(&index) = self.view.get(row) else {
-            return;
-        };
-        if self.entries[index].selected != selected {
-            self.entries[index].selected = selected;
-            if let Some(mut item) = self.model.row_data(row) {
-                item.selected = selected;
-                self.model.set_row_data(row, item);
+        let changed = {
+            let mut data = self.model.data.borrow_mut();
+            let Some(&index) = data.view.get(row) else {
+                return;
+            };
+            if data.entries[index].selected != selected {
+                data.entries[index].selected = selected;
+                true
+            } else {
+                false
             }
+        };
+        if changed {
+            self.model.notify.row_changed(row);
         }
     }
 
     pub fn clear_selection(&mut self) {
-        for row in 0..self.view.len() {
+        let len = self.view_len();
+        for row in 0..len {
             self.set_selected(row, false);
         }
     }
 
     pub fn select_all(&mut self) {
-        for row in 0..self.view.len() {
+        let len = self.view_len();
+        for row in 0..len {
             self.set_selected(row, true);
         }
     }
 
     /// Mouse press on a row (Explorer semantics for Ctrl / Shift).
     pub fn press(&mut self, row: usize, ctrl: bool, shift: bool) {
-        if row >= self.view.len() {
+        let len = self.view_len();
+        if row >= len {
             return;
         }
         if shift {
-            let anchor = self.anchor.unwrap_or(row).min(self.view.len() - 1);
+            let anchor = self.anchor.unwrap_or(row).min(len - 1);
             let (lo, hi) = if anchor <= row {
                 (anchor, row)
             } else {
                 (row, anchor)
             };
-            for r in 0..self.view.len() {
+            for r in 0..len {
                 let in_range = r >= lo && r <= hi;
                 if in_range {
                     self.set_selected(r, true);
@@ -1054,11 +1212,14 @@ impl Tab {
             }
             self.anchor = Some(anchor);
         } else if ctrl {
-            let now = !self.entries[self.view[row]].selected;
+            let now = {
+                let data = self.model.data.borrow();
+                !data.entries[data.view[row]].selected
+            };
             self.set_selected(row, now);
             self.anchor = Some(row);
         } else {
-            for r in 0..self.view.len() {
+            for r in 0..len {
                 self.set_selected(r, r == row);
             }
             self.anchor = Some(row);
@@ -1068,7 +1229,11 @@ impl Tab {
 
     /// Right-click: keep an existing multi-selection if the row is part of it.
     pub fn context_press(&mut self, row: usize) {
-        if row < self.view.len() && !self.entries[self.view[row]].selected {
+        let should_press = {
+            let data = self.model.data.borrow();
+            row < data.view.len() && !data.entries[data.view[row]].selected
+        };
+        if should_press {
             self.press(row, false, false);
         }
     }
@@ -1077,8 +1242,9 @@ impl Tab {
     /// (Ctrl or Shift held), preserves currently selected rows as the baseline.
     pub fn begin_marquee(&mut self, additive: bool) {
         if additive {
-            self.marquee_base = (0..self.view.len())
-                .filter(|&r| self.entries[self.view[r]].selected)
+            let data = self.model.data.borrow();
+            self.marquee_base = (0..data.view.len())
+                .filter(|&r| data.entries[data.view[r]].selected)
                 .collect();
         } else {
             self.marquee_base.clear();
@@ -1089,16 +1255,20 @@ impl Tab {
     /// Updates selection for a rubber-band rectangle covering rows returning
     /// true from `in_box`. Returns `true` if any row's selection state changed.
     pub fn update_marquee(&mut self, in_box: impl Fn(usize) -> bool) -> bool {
+        let len = self.view_len();
         let mut changed = false;
         let mut last_hit = None;
-        for row in 0..self.view.len() {
+        for row in 0..len {
             let hit = in_box(row);
             if hit {
                 last_hit = Some(row);
             }
             let selected = hit || self.marquee_base.contains(&row);
-            let idx = self.view[row];
-            if self.entries[idx].selected != selected {
+            let differs = {
+                let data = self.model.data.borrow();
+                data.entries[data.view[row]].selected != selected
+            };
+            if differs {
                 self.set_selected(row, selected);
                 changed = true;
             }
@@ -1114,10 +1284,11 @@ impl Tab {
 
     /// Keyboard navigation: moves focus by `delta` rows (clamped) and selects it.
     pub fn move_focus(&mut self, delta: isize, extend: bool) -> Option<usize> {
-        if self.view.is_empty() {
+        let len = self.view_len();
+        if len == 0 {
             return None;
         }
-        let last = self.view.len() as isize - 1;
+        let last = len as isize - 1;
         let target = match self.focus {
             Some(f) => (f as isize + delta).clamp(0, last),
             None if delta < 0 => last,
@@ -1131,7 +1302,8 @@ impl Tab {
     /// prefix; the first item (after the focused one when the same letter is
     /// repeated) whose name starts with it is selected. Returns the row.
     pub fn type_ahead(&mut self, text: &str, now: Instant) -> Option<usize> {
-        if self.view.is_empty() {
+        let n = self.view_len();
+        if n == 0 {
             return None;
         }
         let fresh = self
@@ -1157,13 +1329,15 @@ impl Tab {
             Some(f) => f,
             None => 0,
         };
-        let n = self.view.len();
-        let row = (0..n).map(|k| (start + k) % n).find(|&r| {
-            self.entries[self.view[r]]
-                .name
-                .to_lowercase()
-                .starts_with(&prefix)
-        })?;
+        let row = {
+            let data = self.model.data.borrow();
+            (0..n).map(|k| (start + k) % n).find(|&r| {
+                data.entries[data.view[r]]
+                    .name
+                    .to_lowercase()
+                    .starts_with(&prefix)
+            })?
+        };
         self.press(row, false, false);
         Some(row)
     }
@@ -1176,27 +1350,34 @@ impl Tab {
     }
 
     pub fn row_of_path(&self, path: &std::path::Path) -> Option<usize> {
-        self.view.iter().position(|&i| self.entries[i].path == path)
+        let data = self.model.data.borrow();
+        data.view.iter().position(|&i| data.entries[i].path == path)
     }
 
     #[cfg(test)]
     pub fn selected_rows(&self) -> Vec<usize> {
-        (0..self.view.len())
-            .filter(|&r| self.entries[self.view[r]].selected)
+        let data = self.model.data.borrow();
+        (0..data.view.len())
+            .filter(|&r| data.entries[data.view[r]].selected)
             .collect()
     }
 
-    pub fn selected_entries(&self) -> Vec<&FsEntry> {
-        self.view
+    pub fn selected_entries(&self) -> Vec<FsEntry> {
+        let data = self.model.data.borrow();
+        data.view
             .iter()
-            .map(|&i| &self.entries[i])
+            .map(|&i| &data.entries[i])
             .filter(|e| e.selected)
+            .cloned()
             .collect()
     }
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
-        self.selected_entries()
-            .into_iter()
+        let data = self.model.data.borrow();
+        data.view
+            .iter()
+            .map(|&i| &data.entries[i])
+            .filter(|e| e.selected)
             .map(|e| e.path.clone())
             .collect()
     }
@@ -1204,22 +1385,34 @@ impl Tab {
     // ---- Status ----------------------------------------------------------
 
     pub fn status_text(&self) -> String {
-        let count = self.view.len();
+        let data = self.model.data.borrow();
+        let count = data.view.len();
         let mut text = if count == 1 {
             "1 item".to_string()
         } else {
             format!("{count} items")
         };
-        let selected = self.selected_entries();
-        if !selected.is_empty() {
+        let mut sel_count = 0usize;
+        let mut all_files = true;
+        let mut total_size = 0u64;
+        for &i in &data.view {
+            let e = &data.entries[i];
+            if e.selected {
+                sel_count += 1;
+                if e.is_dir {
+                    all_files = false;
+                } else {
+                    total_size += e.size;
+                }
+            }
+        }
+        if sel_count > 0 {
             text.push_str(&format!(
-                "    {} {} selected",
-                selected.len(),
-                if selected.len() == 1 { "item" } else { "items" }
+                "    {sel_count} {} selected",
+                if sel_count == 1 { "item" } else { "items" }
             ));
-            if selected.iter().all(|e| !e.is_dir) {
-                let total: u64 = selected.iter().map(|e| e.size).sum();
-                text.push_str(&format!("  {}", format_size(total)));
+            if all_files {
+                text.push_str(&format!("  {}", format_size(total_size)));
             }
         }
         text
@@ -1263,7 +1456,6 @@ mod tests {
             is_dir,
             size,
             modified: Some(UNIX_EPOCH + Duration::from_secs(secs)),
-            modified_text: String::new(),
             ext: String::new(),
             type_name: Arc::from(if is_dir {
                 "File folder"
@@ -1339,7 +1531,7 @@ mod tests {
             ],
             &opts,
         );
-        assert_eq!(tab.view.len(), 3, "hidden entries are filtered by default");
+        assert_eq!(tab.view_len(), 3, "hidden entries are filtered by default");
 
         tab.press(0, false, false);
         tab.press(2, false, true);
@@ -1357,7 +1549,7 @@ mod tests {
 
         tab.search = "b".into();
         tab.rebuild_view(&opts);
-        assert_eq!(tab.view.len(), 1);
+        assert_eq!(tab.view_len(), 1);
         assert_eq!(tab.model.row_count(), 1);
         assert_eq!(tab.selected_rows(), vec![0]);
 
@@ -1366,7 +1558,7 @@ mod tests {
             show_hidden: true,
             ..Default::default()
         });
-        assert_eq!(tab.view.len(), 4);
+        assert_eq!(tab.view_len(), 4);
         assert!(tab.model.row_data(3).unwrap().dimmed);
 
         // Multi-selection is preserved across a refresh (keep_selection = true).

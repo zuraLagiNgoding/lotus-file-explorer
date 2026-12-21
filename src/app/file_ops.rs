@@ -375,17 +375,14 @@ impl Controller {
     }
 
     pub(super) fn prompt_rename(&mut self) {
-        let tab = self.tab();
-        let Some(row) = (0..tab.view.len()).find(|&r| tab.entries[tab.view[r]].selected) else {
+        let Some((row, path, is_dir, entry_name)) = self.tab().first_selected_rename_target()
+        else {
             return;
         };
-        let entry = &tab.entries[tab.view[row]];
-        let path = entry.path.clone();
-        let is_dir = entry.is_dir;
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| entry.name.clone());
+            .unwrap_or(entry_name);
         let select_end = stem_len(&name, is_dir);
 
         self.rename_target = Some(path);
@@ -576,9 +573,7 @@ impl Controller {
         for group in &mut self.tabs {
             for tab in group.panes_mut() {
                 if tab.location.folder() == Some(dir) {
-                    for e in &mut tab.entries {
-                        e.selected = false;
-                    }
+                    tab.clear_entry_selections();
                     tab.pending_select = Some(target.clone());
                 }
             }

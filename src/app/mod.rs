@@ -616,7 +616,7 @@ impl Controller {
         }
         let query = tab.search.clone();
         let cancel = tab.search_cancel.clone();
-        let include_root = tab.base_count == 0;
+        let include_root = tab.base_count() == 0;
         let show_hidden = self.opts.show_hidden;
 
         enum SearchRoots {
@@ -764,9 +764,7 @@ impl Controller {
             return;
         }
         for (entry, icon) in updates {
-            if let Some(e) = tab.entries.get_mut(entry) {
-                e.icon = icon;
-            }
+            tab.set_entry_icon(entry, icon);
             tab.refresh_entry(entry, &self.opts);
         }
     }
@@ -777,19 +775,14 @@ impl Controller {
         let Some(tab) = self.pane_mut(group, pane) else {
             return;
         };
-        if tab.view_mode != ViewMode::Grid || tab.loading || tab.view.is_empty() {
+        if tab.view_mode != ViewMode::Grid || tab.loading || tab.view_len() == 0 {
             return;
         }
-        let len = tab.view.len();
+        let len = tab.view_len();
         let (vis_first, vis_last) = tab.visible_range;
         let start = vis_first.saturating_sub(THUMB_PREFETCH_ITEMS).min(len);
         let end = vis_last.saturating_add(THUMB_PREFETCH_ITEMS).min(len);
-        let jobs: Vec<(usize, PathBuf, Option<std::time::SystemTime>)> = tab.view[start..end]
-            .iter()
-            .map(|&i| (i, &tab.entries[i]))
-            .filter(|(i, e)| !e.is_dir && media::has_thumbnail(&e.ext) && !tab.thumbs.contains_key(i))
-            .map(|(i, e)| (i, e.path.clone(), e.modified))
-            .collect();
+        let jobs = tab.thumbnail_jobs(start, end);
         if jobs.is_empty() {
             return;
         }
@@ -847,7 +840,7 @@ impl Controller {
             return;
         }
         for (entry, pixels) in images {
-            tab.thumbs.insert(entry, media::to_image(&pixels));
+            tab.insert_thumb(entry, media::to_image(&pixels));
             tab.refresh_entry(entry, &self.opts);
         }
         tab.trim_thumbs(MAX_TAB_THUMBS);
@@ -893,9 +886,6 @@ impl Controller {
                     path,
                     is_dir: false,
                     size: meta.len(),
-                    modified_text: modified
-                        .map(win::system::format_datetime)
-                        .unwrap_or_default(),
                     modified,
                     ext,
                     type_name,

@@ -360,12 +360,7 @@ impl Controller {
                 let is_dir = entry.is_dir;
                 let ext = entry.ext.clone();
                 let icon = media::icon_image(entry.icon);
-                let cached_thumb = self
-                    .tab()
-                    .entries
-                    .iter()
-                    .position(|e| e.path == path)
-                    .and_then(|idx| self.tab().thumbs.get(&idx).cloned());
+                let cached_thumb = self.tab().thumb_of_path(&path);
 
                 ui.set_preview_title(entry.name.as_str().into());
                 ui.set_preview_subtitle(entry.type_name.as_ref().into());
@@ -381,8 +376,11 @@ impl Controller {
                         format!("{} ({} bytes)", format_size(entry.size), entry.size),
                     ));
                 }
-                if !entry.modified_text.is_empty() {
-                    base_meta.push(meta_row("Modified", entry.modified_text.clone()));
+                if let Some(modified) = entry.modified {
+                    let text = win::system::format_datetime(modified);
+                    if !text.is_empty() {
+                        base_meta.push(meta_row("Modified", text));
+                    }
                 }
                 if let Some(parent) = path.parent() {
                     base_meta.push(meta_row("Location", parent.display().to_string()));
@@ -445,16 +443,7 @@ impl Controller {
                         .copied()
                         .map(media::icon_image)
                         .unwrap_or(folder_icon);
-                    let total = tab.view.len();
-                    let dirs = tab.view.iter().filter(|&&i| tab.entries[i].is_dir).count();
-                    let files = total - dirs;
-                    let bytes: u64 = tab
-                        .view
-                        .iter()
-                        .map(|&i| &tab.entries[i])
-                        .filter(|e| !e.is_dir)
-                        .map(|e| e.size)
-                        .sum();
+                    let (total, dirs, files, bytes) = tab.folder_stats();
 
                     ui.set_preview_title(title.into());
                     ui.set_preview_subtitle("Current Folder".into());
@@ -662,7 +651,11 @@ impl Controller {
                 is_dir: false,
                 type_name: e.type_name.as_ref().into(),
                 size_text: format_size(e.size).into(),
-                modified_text: e.modified_text.as_str().into(),
+                modified_text: e
+                    .modified
+                    .map(win::system::format_datetime)
+                    .unwrap_or_default()
+                    .into(),
                 icon: media::icon_image(e.icon),
                 detail: e
                     .path

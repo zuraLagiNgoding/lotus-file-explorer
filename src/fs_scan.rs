@@ -34,7 +34,6 @@ pub struct FsEntry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
-    pub modified_text: String,
     /// Lowercase extension without the dot ("" for folders / no extension).
     pub ext: String,
     pub type_name: Arc<str>,
@@ -168,9 +167,6 @@ fn build_entry_raw(
     FsEntry {
         path,
         size: if is_dir { 0 } else { size },
-        modified_text: modified
-            .map(win::system::format_datetime)
-            .unwrap_or_default(),
         modified,
         hidden: attrs & FILE_ATTRIBUTE_HIDDEN != 0,
         needs_path_icon: needs_path_icon(&ext, is_dir, attrs),

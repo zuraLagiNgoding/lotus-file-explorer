@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches Cargo.toml version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
+            throw "Tag '$tag' does not match vX.Y.Z format."
+          }
+          $tagVersion = $Matches[1]
+          $cargoToml = Get-Content -Raw Cargo.toml
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not find package version in Cargo.toml."
+          }
+          $cargoVersion = $Matches[1]
+          if ($tagVersion -ne $cargoVersion) {
+            throw "Version mismatch: tag is '$tagVersion' but Cargo.toml is '$cargoVersion'."
+          }
+          "version=$tagVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Verified version: $tagVersion"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Locate or install Inno Setup 6
+        id: inno
+        shell: pwsh
+        run: |
+          $paths = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = $paths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            throw "Could not find ISCC.exe after installation."
+          }
+          "iscc=$iscc" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Using Inno Setup: $iscc"
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "${{ steps.inno.outputs.iscc }}" "/DMyAppVersion=${{ steps.version.outputs.version }}" "installer\lotus.iss"
+
+      - name: Generate SHA256 checksum
+        id: checksum
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $installer = "dist\Lotus-Setup-$version.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer not found: $installer"
+          }
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLower()
+          $line = "$hash  Lotus-Setup-$version.exe"
+          Set-Content -Path "dist\SHA256SUMS.txt" -Value $line -Encoding ASCII
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host $line
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Lotus-Setup-${{ steps.version.outputs.version }}.exe
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            ## Lotus v${{ steps.version.outputs.version }}
+
+            > **Note on code signing:** This installer is **not code-signed**. Windows Defender SmartScreen may show a warning on first launch ("Windows protected your PC"). Click **More info → Run anyway** if you trust the download.
+
+            ### Verification (SHA-256)
+            ```powershell
+            Get-FileHash .\Lotus-Setup-${{ steps.version.outputs.version }}.exe -Algorithm SHA256
+            ```
+            Expected hash: `${{ steps.checksum.outputs.sha256 }}`
+
+            ### Notes
+            - User settings (`%APPDATA%\Lotus\config.json`) are preserved across upgrades and uninstalls.
+            - Per-user install by default (no administrator privileges required).

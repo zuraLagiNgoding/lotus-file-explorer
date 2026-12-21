@@ -908,9 +908,22 @@ mod tests {
             }
         }
 
-        assert_eq!(resolve_shortcut(&folder_lnk), Some(target_folder.clone()));
-        assert_eq!(resolve_folder_shortcut(&folder_lnk), Some(target_folder));
-        assert_eq!(resolve_shortcut(&file_lnk), Some(target_file));
+        // IShellLinkW expands 8.3 short paths (e.g. RUNNER~1 -> runneradmin), so
+        // compare canonicalized paths.
+        let want_folder = std::fs::canonicalize(&target_folder).unwrap();
+        let want_file = std::fs::canonicalize(&target_file).unwrap();
+        assert_eq!(
+            resolve_shortcut(&folder_lnk).map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(want_folder.clone())
+        );
+        assert_eq!(
+            resolve_folder_shortcut(&folder_lnk).map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(want_folder)
+        );
+        assert_eq!(
+            resolve_shortcut(&file_lnk).map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(want_file)
+        );
         assert_eq!(resolve_folder_shortcut(&file_lnk), None);
         assert_eq!(resolve_shortcut(&dir.join("not_a_link.txt")), None);
 

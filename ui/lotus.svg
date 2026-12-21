@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 432 432">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="7" y1="164" x2="376" y2="164" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9b5ef4"/>
+      <stop offset="0.45" stop-color="#c96be6"/>
+      <stop offset="1" stop-color="#f36eae"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="7" y1="164" x2="376" y2="164" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6e13d9"/>
+      <stop offset="0.5" stop-color="#a834b8"/>
+      <stop offset="1" stop-color="#d1439b"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="46" y1="198" x2="342" y2="198" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#731be3"/>
+      <stop offset="0.55" stop-color="#b538b2"/>
+      <stop offset="1" stop-color="#d84699"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="56" y1="298" x2="416" y2="123" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9e5df6"/>
+      <stop offset="0.42" stop-color="#d66bc7"/>
+      <stop offset="0.78" stop-color="#fd7aa4"/>
+      <stop offset="1" stop-color="#fd9b83"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="126" y1="158" x2="201" y2="308" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f3d5fb"/>
+      <stop offset="1" stop-color="#c88cf5"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="236" y1="118" x2="226" y2="318" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffbcd6"/>
+      <stop offset="0.65" stop-color="#d652b5"/>
+      <stop offset="1" stop-color="#b836b6"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-7" x1="326" y1="183" x2="236" y2="313" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd4e2"/>
+      <stop offset="1" stop-color="#fd79a3"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-8" x1="46" y1="268" x2="421" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#731be3"/>
+      <stop offset="0.45" stop-color="#b038b8"/>
+      <stop offset="0.8" stop-color="#e24991"/>
+      <stop offset="1" stop-color="#f5686f"/>
+    </linearGradient>
+  </defs>
+  <title>lotus-logo</title>
+  <g id="Layer_1" data-name="Layer 1" transform="translate(0.35, 51.5)">
+    <path id="BackFolderShell" d="M7 29 C7 16 16 7 29 7 L115 7 C127 7 136 12 145 22 L155 33 C162 40 169 43 179 43 L354 43 C367 43 376 53 376 66 L376 300 C376 313 367 322 354 322 L29 322 C16 322 7 313 7 300 Z" fill="url(#linear-gradient-1)" stroke="url(#linear-gradient-2)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="InnerWhiteWindow" d="M46 98 C46 89 52 83 61 83 L327 83 C336 83 342 89 342 98 L342 320 L46 320 Z" fill="#ffffff" stroke="url(#linear-gradient-3)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="FrontFlapBase" d="M46 322 L106 151 C139 156 167.9 177.9 189.4 213.6 C191.4 177.8 207.7 143.3 240 114 L403 114 C418 114 428 125 423 140 L370 300 C366 313 358 322 347 322 Z" fill="url(#linear-gradient-4)"/>
+    <path id="LeftPetalHighlight" d="M106 151 C165 160 211 223 225 322 C149 286 113 223 106 151 Z" fill="url(#linear-gradient-5)" opacity="0.6"/>
+    <path id="CenterPetalFill" d="M225 322 C175 253 175 173 240 114 C277 173 277 253 225 322 Z" fill="url(#linear-gradient-6)" opacity="0.65"/>
+    <path id="RightPetalHighlight" d="M225 322 C241 243 277 186 344 176 C336 248 291 300 225 322 Z" fill="url(#linear-gradient-7)" opacity="0.55"/>
+    <path id="FrontFlapOutline" d="M46 322 L106 151 C139 156 167.9 177.9 189.4 213.6 C191.4 177.8 207.7 143.3 240 114 L403 114 C418 114 428 125 423 140 L370 300 C366 313 358 322 347 322 Z" fill="none" stroke="url(#linear-gradient-8)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="LeftPetalArc" d="M106 151 C165 160 211 223 225 322" fill="none" stroke="url(#linear-gradient-8)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="CenterPetalLeftArc" d="M240 114 C175 173 175 253 225 322" fill="none" stroke="url(#linear-gradient-8)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="CenterPetalRightArc" d="M240 114 C277 173 277 253 225 322" fill="none" stroke="url(#linear-gradient-8)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="RightPetalArc" d="M225 322 C291 300 336 248 344 176" fill="none" stroke="url(#linear-gradient-8)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

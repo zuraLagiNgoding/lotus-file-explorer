@@ -1,0 +1,9 @@
+/target
+/graphify-out
+*.pdb
+
+## Context
+/docs
+DEVELOPMENT.md
+ARCHITECTURE.md
+ROADMAP.md

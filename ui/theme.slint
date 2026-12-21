@@ -1,0 +1,159 @@
+// Lotus design tokens.
+// Minimal Productivity aesthetic inspired by Notion and Linear:
+// neutral surfaces, restrained 1px borders, compact density, clear hierarchy.
+// `Theme.dark` is driven from Rust (system setting or user override).
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    // Surfaces (Notion stone neutrals in Light; Linear carbon neutrals in Dark)
+    out property <color> window-bg: dark ? #131316 : #F7F7F5;
+    out property <color> titlebar-bg: dark ? #131316 : #F2F2EE;
+    out property <color> sidebar-bg: dark ? #151518 : #F5F5F2;
+    out property <color> chrome-bg: dark ? #18181C : #FAFAFA;
+    out property <color> content-bg: dark ? #111113 : #FFFFFF;
+    out property <color> panel-bg: dark ? #151518 : #FBFBFA;
+    out property <color> code-bg: dark ? #19191E : #F4F4F1;
+    out property <color> field-bg: dark ? #1B1B20 : #FFFFFF;
+    out property <color> field-bg-hover: dark ? #202026 : #F4F4F1;
+    out property <color> card-bg: dark ? #18181C : #F9F9F7;
+    out property <color> card-border: dark ? #25252B : #E6E6E2;
+    out property <color> status-bg: dark ? #131316 : #F5F5F2;
+    out property <color> dialog-bg: dark ? #1A1A1F : #FFFFFF;
+    out property <color> scrim: dark ? #00000088 : #00000040;
+    out property <color> modal-scrim: dark ? #08080ACC : #14141866;
+
+    // Lines & Hairline Borders
+    out property <color> divider: dark ? #232329 : #E6E6E2;
+    out property <color> field-border: dark ? #2A2A32 : #DDDDD8;
+    out property <color> field-border-focus: accent;
+
+    // Typography & Icon Ink
+    out property <color> text: dark ? #EDEDEF : #191918;
+    out property <color> text-secondary: dark ? #9C9CA6 : #626268;
+    out property <color> text-tertiary: dark ? #6C6C76 : #909096;
+    out property <color> icon: dark ? #A8A8B3 : #4A4A52;
+    out property <color> icon-disabled: dark ? #474750 : #C2C2C8;
+
+    // Interaction & Selection (Linear indigo-blue accent, subtle surface states)
+    out property <color> accent: dark ? #6E7BF2 : #4F5BD5;
+    out property <color> accent-text: #FFFFFF;
+    out property <color> hover: dark ? #FFFFFF0B : #00000009;
+    out property <color> pressed: dark ? #FFFFFF13 : #00000012;
+    out property <color> selected: dark ? #6E7BF224 : #4F5BD517;
+    out property <color> selected-hover: dark ? #6E7BF234 : #4F5BD524;
+    out property <color> selected-border: dark ? #6E7BF255 : #4F5BD545;
+    out property <color> danger: dark ? #F26D78 : #D13438;
+    out property <color> close-hover-bg: #E81123;
+    out property <color> close-pressed-bg: #C50F1F;
+    out property <color> usage-track: dark ? #2A2A32 : #E3E3DF;
+    out property <color> usage-warn: dark ? #F26D78 : #D13438;
+
+    // Metrics (compact, comfortable density)
+    out property <length> radius: 5px;
+    out property <length> radius-small: 4px;
+    out property <length> font-size: 13px;
+    out property <length> font-size-small: 12px;
+    out property <length> font-size-xs: 11px;
+    out property <length> font-size-title: 15px;
+    out property <length> font-size-section: 11px;
+    out property <length> row-height: 28px;
+    out property <length> icon-size: 15px;
+}
+
+// Lucide icons (ISC license, see ui/icons/LICENSE-lucide.txt). They are drawn in
+// dark ink and recolored with `colorize`, except the white set used by menus.
+export global Icons {
+    out property <image> house: @image-url("icons/house.svg");
+    out property <image> monitor: @image-url("icons/monitor.svg");
+    out property <image> download: @image-url("icons/download.svg");
+    out property <image> file-text: @image-url("icons/file-text.svg");
+    out property <image> image: @image-url("icons/image.svg");
+    out property <image> music: @image-url("icons/music.svg");
+    out property <image> video: @image-url("icons/video.svg");
+    out property <image> hard-drive: @image-url("icons/hard-drive.svg");
+    out property <image> laptop: @image-url("icons/laptop.svg");
+    out property <image> pin: @image-url("icons/pin.svg");
+    out property <image> pin-off: @image-url("icons/pin-off.svg");
+    out property <image> arrow-left: @image-url("icons/arrow-left.svg");
+    out property <image> arrow-right: @image-url("icons/arrow-right.svg");
+    out property <image> arrow-up: @image-url("icons/arrow-up.svg");
+    out property <image> rotate-cw: @image-url("icons/rotate-cw.svg");
+    out property <image> clock: @image-url("icons/clock.svg");
+    out property <image> search: @image-url("icons/search.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> plus: @image-url("icons/plus.svg");
+    out property <image> minus: @image-url("icons/minus.svg");
+    out property <image> square: @image-url("icons/square.svg");
+    out property <image> restore: @image-url("icons/restore.svg");
+    out property <image> x: @image-url("icons/x.svg");
+    out property <image> folder-plus: @image-url("icons/folder-plus.svg");
+    out property <image> file-plus: @image-url("icons/file-plus.svg");
+    out property <image> scissors: @image-url("icons/scissors.svg");
+    out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> paste: @image-url("icons/clipboard-paste.svg");
+    out property <image> pencil: @image-url("icons/pencil.svg");
+    out property <image> trash: @image-url("icons/trash-2.svg");
+    out property <image> grid: @image-url("icons/layout-grid.svg");
+    out property <image> list: @image-url("icons/list.svg");
+    out property <image> sort: @image-url("icons/arrow-up-down.svg");
+    out property <image> eye: @image-url("icons/eye.svg");
+    out property <image> eye-off: @image-url("icons/eye-off.svg");
+    out property <image> info: @image-url("icons/info.svg");
+    out property <image> sun: @image-url("icons/sun.svg");
+    out property <image> moon: @image-url("icons/moon.svg");
+    out property <image> sun-moon: @image-url("icons/sun-moon.svg");
+    out property <image> external-link: @image-url("icons/external-link.svg");
+    out property <image> maximize: @image-url("icons/maximize-2.svg");
+    out property <image> folder: @image-url("icons/folder.svg");
+    out property <image> file: @image-url("icons/file.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> alert: @image-url("icons/triangle-alert.svg");
+    out property <image> more: @image-url("icons/ellipsis.svg");
+    out property <image> star: @image-url("icons/star.svg");
+    out property <image> columns-2: @image-url("icons/columns-2.svg");
+    out property <image> rows-2: @image-url("icons/rows-2.svg");
+
+    // Sidebar icon lookup by key (keys are produced in src/app/).
+    public pure function nav(key: string) -> image {
+        if key == "home" { return house; }
+        if key == "desktop" { return monitor; }
+        if key == "downloads" { return download; }
+        if key == "documents" { return file-text; }
+        if key == "pictures" { return image; }
+        if key == "music" { return music; }
+        if key == "videos" { return video; }
+        if key == "thispc" { return laptop; }
+        if key == "drive" { return hard-drive; }
+        if key == "pinned" { return pin; }
+        return folder;
+    }
+}
+
+// White-ink variants for menu items, which cannot be recolored.
+export global MenuIcons {
+    out property <image> copy: Theme.dark ? @image-url("icons/light/copy.svg") : @image-url("icons/copy.svg");
+    out property <image> scissors: Theme.dark ? @image-url("icons/light/scissors.svg") : @image-url("icons/scissors.svg");
+    out property <image> paste: Theme.dark ? @image-url("icons/light/clipboard-paste.svg") : @image-url("icons/clipboard-paste.svg");
+    out property <image> pencil: Theme.dark ? @image-url("icons/light/pencil.svg") : @image-url("icons/pencil.svg");
+    out property <image> trash: Theme.dark ? @image-url("icons/light/trash-2.svg") : @image-url("icons/trash-2.svg");
+    out property <image> info: Theme.dark ? @image-url("icons/light/info.svg") : @image-url("icons/info.svg");
+    out property <image> external-link: Theme.dark ? @image-url("icons/light/external-link.svg") : @image-url("icons/external-link.svg");
+    out property <image> pin: Theme.dark ? @image-url("icons/light/pin.svg") : @image-url("icons/pin.svg");
+    out property <image> pin-off: Theme.dark ? @image-url("icons/light/pin-off.svg") : @image-url("icons/pin-off.svg");
+    out property <image> plus: Theme.dark ? @image-url("icons/light/plus.svg") : @image-url("icons/plus.svg");
+    out property <image> folder-plus: Theme.dark ? @image-url("icons/light/folder-plus.svg") : @image-url("icons/folder-plus.svg");
+    out property <image> file-plus: Theme.dark ? @image-url("icons/light/file-plus.svg") : @image-url("icons/file-plus.svg");
+    out property <image> rotate-cw: Theme.dark ? @image-url("icons/light/rotate-cw.svg") : @image-url("icons/rotate-cw.svg");
+    out property <image> grid: Theme.dark ? @image-url("icons/light/layout-grid.svg") : @image-url("icons/layout-grid.svg");
+    out property <image> list: Theme.dark ? @image-url("icons/light/list.svg") : @image-url("icons/list.svg");
+    out property <image> eye: Theme.dark ? @image-url("icons/light/eye.svg") : @image-url("icons/eye.svg");
+    out property <image> folder: Theme.dark ? @image-url("icons/light/folder.svg") : @image-url("icons/folder.svg");
+    out property <image> sun: Theme.dark ? @image-url("icons/light/sun.svg") : @image-url("icons/sun.svg");
+    out property <image> moon: Theme.dark ? @image-url("icons/light/moon.svg") : @image-url("icons/moon.svg");
+    out property <image> sun-moon: Theme.dark ? @image-url("icons/light/sun-moon.svg") : @image-url("icons/sun-moon.svg");
+    out property <image> more: Theme.dark ? @image-url("icons/light/ellipsis.svg") : @image-url("icons/ellipsis.svg");
+    out property <image> columns-2: Theme.dark ? @image-url("icons/light/columns-2.svg") : @image-url("icons/columns-2.svg");
+    out property <image> rows-2: Theme.dark ? @image-url("icons/light/rows-2.svg") : @image-url("icons/rows-2.svg");
+}

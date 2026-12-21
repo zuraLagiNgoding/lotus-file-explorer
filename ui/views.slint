@@ -1,0 +1,2189 @@
+// Content views: Details (list), Grid (tiles), Home / This PC (Quick Access,
+// Storage, Recent Files), AddressBar, always-visible PreviewPanel, and Dialog.
+// File views virtualize manually: only visible rows/tiles are instantiated.
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { CommandButton, IconButton, TextField, UsageBar } from "widgets.slint";
+import { FileItem, Crumb, PreviewMeta } from "types.slint";
+
+component ColumnHeader inherits Rectangle {
+    in property <string> text;
+    in property <bool> sorted;
+    in property <bool> ascending;
+    in property <bool> align-right: false;
+    callback clicked();
+
+    background: touch.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.radius-small;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { clicked(); }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        alignment: align-right ? end : start;
+        Text {
+            text: root.text;
+            font-size: Theme.font-size-xs;
+            font-weight: 600;
+            color: sorted ? Theme.text : Theme.text-tertiary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if sorted: Image {
+            source: Icons.chevron-down;
+            width: 11px;
+            height: 11px;
+            y: (parent.height - self.height) / 2;
+            transform-rotation: root.ascending ? 180deg : 0deg;
+            colorize: Theme.accent;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Draggable handle between DetailsView column headers.
+component ColumnResizer inherits Rectangle {
+    callback dragged(delta: length);
+    callback finished();
+
+    width: 8px;
+    Rectangle {
+        x: 3px;
+        y: 6px;
+        width: 1px;
+        height: parent.height - 12px;
+        background: (ta.has-hover || ta.pressed) ? Theme.accent : Theme.divider;
+    }
+    ta := TouchArea {
+        property <bool> left-down: false;
+        mouse-cursor: MouseCursor.col-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                self.left-down = true;
+            }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                if self.left-down {
+                    root.finished();
+                }
+                self.left-down = false;
+            }
+        }
+        moved => {
+            if self.left-down && self.pressed {
+                root.dragged(self.mouse-x - self.pressed-x);
+            }
+        }
+    }
+}
+
+// Shared callbacks of both file views.
+export component FileViewBase inherits Rectangle {
+    in property <[FileItem]> files;
+    in property <bool> multi-selection: false;
+    in property <int> rename-row: -1;
+    in property <int> drop-target-row: -1;
+    in-out property <string> rename-text;
+    callback item-pressed(index: int, ctrl: bool, shift: bool);
+    callback item-activated(index: int);
+    callback item-drag-started(index: int);
+    // Positions are in window coordinates.
+    callback item-context(index: int, position: Point);
+    callback background-pressed(additive: bool);
+    callback background-context(position: Point);
+    callback marquee-changed(x0: int, y0: int, x1: int, y1: int);
+    callback marquee-ended();
+    callback rename-committed(text: string);
+    callback rename-cancelled();
+}
+
+export component DetailsView inherits FileViewBase {
+    in property <int> sort-column;
+    in property <bool> sort-ascending;
+    in-out property <length> date-w: 148px;
+    in-out property <length> type-w: 142px;
+    in-out property <length> size-w: 88px;
+    callback sort-by(column: int);
+    callback column-resized(date-px: int, type-px: int, size-px: int);
+
+    property <length> row-h: Theme.row-height;
+    property <length> name-w: max(140px, self.width - date-w - type-w - size-w - 20px);
+    property <int> first: max(0, floor(-sv.viewport-y / row-h));
+    property <int> visible-count: ceil(sv.visible-height / row-h) + 2;
+    out property <int> page-items: max(1, floor(sv.visible-height / row-h) - 1);
+
+    public function reset-scroll() { sv.viewport-y = 0; }
+    public function ensure-visible(index: int) {
+        if index * row-h < -sv.viewport-y {
+            sv.viewport-y = -index * row-h;
+        } else if (index + 1) * row-h + 8px > -sv.viewport-y + sv.visible-height {
+            sv.viewport-y = -((index + 1) * row-h + 8px - sv.visible-height);
+        }
+    }
+    public function focus-rename(select-end: int) {
+        inline-input.focus();
+        inline-input.set-selection-offsets(0, select-end);
+    }
+    public pure function row-at(win-x: length, win-y: length) -> int {
+        if win-x < self.absolute-position.x + 6px || win-x >= self.absolute-position.x + self.width - 6px {
+            return -1;
+        }
+        if win-y < self.absolute-position.y + 29px || win-y >= self.absolute-position.y + self.height {
+            return -1;
+        }
+        if (win-y - self.absolute-position.y - 29px - sv.viewport-y - 4px) < 0px {
+            return -1;
+        }
+        if floor((win-y - self.absolute-position.y - 29px - sv.viewport-y - 4px) / root.row-h) < root.files.length {
+            return floor((win-y - self.absolute-position.y - 29px - sv.viewport-y - 4px) / root.row-h);
+        }
+        return -1;
+    }
+
+    VerticalLayout {
+        Rectangle {
+            height: 28px;
+            background: Theme.content-bg;
+            // Absolutely positioned so column widths do not feed back into minimum size.
+            ColumnHeader {
+                x: 6px;
+                y: 2px;
+                height: parent.height - 4px;
+                width: root.name-w;
+                text: "Name";
+                sorted: root.sort-column == 0;
+                ascending: root.sort-ascending;
+                clicked => { root.sort-by(0); }
+            }
+            ColumnHeader {
+                x: 6px + root.name-w;
+                y: 2px;
+                height: parent.height - 4px;
+                width: root.date-w;
+                text: "Modified";
+                sorted: root.sort-column == 1;
+                ascending: root.sort-ascending;
+                clicked => { root.sort-by(1); }
+            }
+            ColumnResizer {
+                x: 6px + root.name-w - 4px;
+                y: 0;
+                height: parent.height;
+                dragged(delta) => {
+                    root.date-w = clamp(root.date-w - delta, 90px, 340px);
+                }
+                finished => {
+                    root.column-resized(floor(root.date-w / 1px), floor(root.type-w / 1px), floor(root.size-w / 1px));
+                }
+            }
+            ColumnHeader {
+                x: 6px + root.name-w + root.date-w;
+                y: 2px;
+                height: parent.height - 4px;
+                width: root.type-w;
+                text: "Type";
+                sorted: root.sort-column == 2;
+                ascending: root.sort-ascending;
+                clicked => { root.sort-by(2); }
+            }
+            ColumnResizer {
+                x: 6px + root.name-w + root.date-w - 4px;
+                y: 0;
+                height: parent.height;
+                dragged(delta) => {
+                    root.type-w = clamp(root.type-w - delta, 80px, 340px);
+                }
+                finished => {
+                    root.column-resized(floor(root.date-w / 1px), floor(root.type-w / 1px), floor(root.size-w / 1px));
+                }
+            }
+            ColumnHeader {
+                x: 6px + root.name-w + root.date-w + root.type-w;
+                y: 2px;
+                height: parent.height - 4px;
+                width: root.size-w;
+                text: "Size";
+                align-right: true;
+                sorted: root.sort-column == 3;
+                ascending: root.sort-ascending;
+                clicked => { root.sort-by(3); }
+            }
+            ColumnResizer {
+                x: 6px + root.name-w + root.date-w + root.type-w - 4px;
+                y: 0;
+                height: parent.height;
+                dragged(delta) => {
+                    root.size-w = clamp(root.size-w - delta, 64px, 240px);
+                }
+                finished => {
+                    root.column-resized(floor(root.date-w / 1px), floor(root.type-w / 1px), floor(root.size-w / 1px));
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+
+        sv := ScrollView {
+            viewport-width: self.visible-width;
+            viewport-height: max(self.visible-height, root.files.length * root.row-h + 8px);
+
+            bg-ta := TouchArea {
+                property <bool> left-down: false;
+                property <bool> right-down: false;
+                property <bool> marquee-active: false;
+                property <length> mx0: 0px;
+                property <length> my0: 0px;
+                property <length> mx1: 0px;
+                property <length> my1: 0px;
+                // Pointer position inside the *visible* area (not the scrolled
+                // content), so the marquee keeps growing while the view
+                // auto-scrolls under a held pointer.
+                property <length> pointer-vis-y: 0px;
+                width: sv.viewport-width;
+                height: sv.viewport-height;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        self.right-down = false;
+                        self.left-down = true;
+                        self.marquee-active = false;
+                        self.mx0 = self.mouse-x;
+                        self.my0 = self.mouse-y;
+                        self.mx1 = self.mouse-x;
+                        self.my1 = self.mouse-y;
+                        self.pointer-vis-y = sv.viewport-y + self.mouse-y;
+                        root.background-pressed(e.modifiers.control || e.modifiers.shift);
+                    }
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                        self.left-down = false;
+                        self.marquee-active = false;
+                        self.right-down = true;
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                        self.right-down = false;
+                        root.background-context({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                    }
+                    if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        if self.marquee-active {
+                            root.marquee-ended();
+                        }
+                        self.left-down = false;
+                        self.marquee-active = false;
+                        self.right-down = false;
+                    }
+                }
+                moved => {
+                    if self.left-down && self.pressed {
+                        self.pointer-vis-y = sv.viewport-y + self.mouse-y;
+                        self.mx1 = clamp(self.mouse-x, 0px, sv.viewport-width);
+                        self.my1 = clamp(self.mouse-y, 0px, sv.viewport-height);
+                        if !self.marquee-active && (abs(self.mx1 - self.mx0) > 6px || abs(self.my1 - self.my0) > 6px) {
+                            self.marquee-active = true;
+                        }
+                        if self.marquee-active {
+                            root.marquee-changed(
+                                floor(min(self.mx0, self.mx1) / 1px),
+                                floor(min(self.my0, self.my1) / 1px),
+                                floor(max(self.mx0, self.mx1) / 1px),
+                                floor(max(self.my0, self.my1) / 1px)
+                            );
+                        }
+                    }
+                }
+                scroll-event(e) => {
+                    if self.left-down && self.pressed {
+                        sv.viewport-y = clamp(sv.viewport-y + e.delta-y, root.marquee-max-scroll, 0px);
+                        self.my1 = clamp(self.pointer-vis-y - sv.viewport-y, 0px, sv.viewport-height);
+                        if !self.marquee-active && abs(self.my1 - self.my0) > 6px {
+                            self.marquee-active = true;
+                        }
+                        if self.marquee-active {
+                            root.marquee-changed(
+                                floor(min(self.mx0, self.mx1) / 1px),
+                                floor(min(self.my0, self.my1) / 1px),
+                                floor(max(self.mx0, self.mx1) / 1px),
+                                floor(max(self.my0, self.my1) / 1px)
+                            );
+                        }
+                        return accept;
+                    }
+                    reject
+                }
+            }
+
+            for i in root.visible-count: row := Rectangle {
+                property <int> idx: root.first + i;
+                property <FileItem> item: root.files[idx];
+                property <bool> is-drop-target: root.drop-target-row == idx;
+                visible: idx < root.files.length;
+                x: 6px;
+                y: 4px + idx * root.row-h;
+                width: sv.viewport-width - 12px;
+                height: root.row-h;
+                border-radius: Theme.radius-small;
+                background: is-drop-target ? Theme.selected-hover : item.selected ? (ta.has-hover ? Theme.selected-hover : Theme.selected) : ta.has-hover ? Theme.hover : transparent;
+                border-width: is-drop-target ? 2px : item.selected ? 1px : 0px;
+                border-color: is-drop-target ? Theme.accent : Theme.selected-border;
+
+                ta := TouchArea {
+                    property <bool> left-down: false;
+                    property <bool> right-down: false;
+                    property <bool> dragging: false;
+                    property <length> down-x: 0px;
+                    property <length> down-y: 0px;
+                    // A plain press on an already-selected item in a multi-selection
+                    // keeps the selection until release, so a multi-selection can be dragged.
+                    property <bool> press-deferred: false;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            self.right-down = false;
+                            self.left-down = true;
+                            self.dragging = false;
+                            self.down-x = self.mouse-x;
+                            self.down-y = self.mouse-y;
+                            self.press-deferred = row.item.selected && root.multi-selection && !e.modifiers.control && !e.modifiers.shift;
+                            if !self.press-deferred {
+                                root.item-pressed(row.idx, e.modifiers.control, e.modifiers.shift);
+                            }
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.press-deferred && !self.dragging {
+                            root.item-pressed(row.idx, false, false);
+                        }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                            self.left-down = false;
+                            self.dragging = false;
+                            self.right-down = true;
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                            self.right-down = false;
+                            root.item-context(row.idx, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                        }
+                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                            self.left-down = false;
+                            self.dragging = false;
+                            self.press-deferred = false;
+                            self.right-down = false;
+                        }
+                    }
+                    moved => {
+                        if self.left-down && !self.dragging && root.rename-row < 0 {
+                            if abs(self.mouse-x - self.down-x) > 4px || abs(self.mouse-y - self.down-y) > 4px {
+                                self.dragging = true;
+                                self.left-down = false;
+                                root.item-drag-started(row.idx);
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    opacity: row.item.dimmed ? 0.5 : 1.0;
+                    Rectangle {
+                        width: root.name-w;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Image {
+                                source: row.item.icon;
+                                width: 17px;
+                                height: 17px;
+                                y: (parent.height - self.height) / 2;
+                                image-fit: contain;
+                            }
+                            Text {
+                                visible: root.rename-row != row.idx;
+                                text: row.item.name;
+                                font-size: Theme.font-size;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: row.item.detail == "" ? 1 : 0;
+                            }
+                            if row.item.detail != "" && root.rename-row != row.idx: Text {
+                                text: row.item.detail;
+                                font-size: Theme.font-size-xs;
+                                color: Theme.text-tertiary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                    Text {
+                        width: root.date-w;
+                        text: row.item.modified-text;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: root.type-w;
+                        text: row.item.type-name;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: root.size-w - 8px;
+                        text: row.item.size-text;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // Floating inline rename editor positioned over the active row's filename
+            Rectangle {
+                visible: root.rename-row >= 0 && root.rename-row < root.files.length;
+                x: 6px + 33px;
+                y: 4px + max(0, root.rename-row) * root.row-h + 2px;
+                width: max(120px, root.name-w - 39px);
+                height: root.row-h - 4px;
+                border-radius: 3px;
+                background: Theme.field-bg;
+                border-width: 1px;
+                border-color: Theme.accent;
+                clip: true;
+
+                inline-input := TextInput {
+                    property <bool> was-focused: false;
+                    x: 6px;
+                    width: parent.width - 12px;
+                    height: parent.height;
+                    text <=> root.rename-text;
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.selected-border;
+                    selection-foreground-color: Theme.text;
+                    accepted => { self.was-focused = false; root.rename-committed(self.text); }
+                    changed has-focus => {
+                        if self.has-focus {
+                            self.was-focused = true;
+                        } else if self.was-focused && root.rename-row >= 0 {
+                            self.was-focused = false;
+                            root.rename-committed(self.text);
+                        }
+                    }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            self.was-focused = false;
+                            root.rename-cancelled();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+
+            // Rubber-band (marquee) selection rectangle
+            if bg-ta.marquee-active: Rectangle {
+                x: min(bg-ta.mx0, bg-ta.mx1);
+                y: min(bg-ta.my0, bg-ta.my1);
+                width: abs(bg-ta.mx1 - bg-ta.mx0);
+                height: abs(bg-ta.my1 - bg-ta.my0);
+                background: Theme.selected;
+                border-width: 1px;
+                border-color: Theme.accent;
+                border-radius: 2px;
+            }
+        }
+    }
+
+    // Auto-scrolls the view while a marquee drag is held near or beyond the top
+    // or bottom edge. Reactive properties ensure Slint tracks pointer-vis-y and
+    // viewport-y changes across frames.
+    property <length> marquee-max-scroll: min(0px, sv.visible-height - sv.viewport-height);
+    property <length> marquee-scroll-step:
+        bg-ta.pointer-vis-y < 40px
+            ? clamp((40px - bg-ta.pointer-vis-y) * 0.35, 4px, 28px)
+            : (bg-ta.pointer-vis-y > sv.visible-height - 40px
+                ? -clamp((bg-ta.pointer-vis-y - (sv.visible-height - 40px)) * 0.35, 4px, 28px)
+                : 0px);
+
+    marquee-scroller := Timer {
+        interval: 16ms;
+        running: bg-ta.marquee-active && (
+            (root.marquee-scroll-step > 0px && sv.viewport-y < 0px) ||
+            (root.marquee-scroll-step < 0px && sv.viewport-y > root.marquee-max-scroll)
+        );
+        triggered => {
+            sv.viewport-y = clamp(sv.viewport-y + root.marquee-scroll-step, root.marquee-max-scroll, 0px);
+            bg-ta.my1 = clamp(bg-ta.pointer-vis-y - sv.viewport-y, 0px, sv.viewport-height);
+            root.marquee-changed(
+                floor(min(bg-ta.mx0, bg-ta.mx1) / 1px),
+                floor(min(bg-ta.my0, bg-ta.my1) / 1px),
+                floor(max(bg-ta.mx0, bg-ta.mx1) / 1px),
+                floor(max(bg-ta.my0, bg-ta.my1) / 1px)
+            );
+        }
+    }
+}
+
+export component GridView inherits FileViewBase {
+    property <length> tile-w: 108px;
+    property <length> tile-h: 122px;
+    property <length> pad: 10px;
+    out property <int> columns: max(1, floor((sv.visible-width - 2 * pad) / tile-w));
+    property <int> row-count: ceil(root.files.length / columns);
+    property <int> first-row: max(0, floor((-sv.viewport-y - pad) / tile-h));
+    property <int> visible-rows: ceil(sv.visible-height / tile-h) + 2;
+    out property <int> page-items: max(1, floor(sv.visible-height / tile-h)) * columns;
+
+    public function reset-scroll() { sv.viewport-y = 0; }
+    public function ensure-visible(index: int) {
+        if floor(index / columns) * tile-h < -sv.viewport-y {
+            sv.viewport-y = -floor(index / columns) * tile-h;
+        } else if (floor(index / columns) + 1) * tile-h + 2 * pad > -sv.viewport-y + sv.visible-height {
+            sv.viewport-y = -((floor(index / columns) + 1) * tile-h + 2 * pad - sv.visible-height);
+        }
+    }
+    public function focus-rename(select-end: int) {
+        grid-inline-input.focus();
+        grid-inline-input.set-selection-offsets(0, select-end);
+    }
+    public pure function tile-at(win-x: length, win-y: length) -> int {
+        if win-x < self.absolute-position.x + root.pad || win-x >= self.absolute-position.x + self.width - root.pad {
+            return -1;
+        }
+        if win-y < self.absolute-position.y || win-y >= self.absolute-position.y + self.height {
+            return -1;
+        }
+        if (win-y - self.absolute-position.y - sv.viewport-y - root.pad) < 0px {
+            return -1;
+        }
+        if floor((win-x - self.absolute-position.x - root.pad) / root.tile-w) >= root.columns {
+            return -1;
+        }
+        if (floor((win-y - self.absolute-position.y - sv.viewport-y - root.pad) / root.tile-h) * root.columns + floor((win-x - self.absolute-position.x - root.pad) / root.tile-w)) < root.files.length {
+            return floor((win-y - self.absolute-position.y - sv.viewport-y - root.pad) / root.tile-h) * root.columns + floor((win-x - self.absolute-position.x - root.pad) / root.tile-w);
+        }
+        return -1;
+    }
+
+    sv := ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, root.row-count * root.tile-h + 2 * root.pad);
+
+        bg-ta := TouchArea {
+            property <bool> left-down: false;
+            property <bool> right-down: false;
+            property <bool> marquee-active: false;
+            property <length> mx0: 0px;
+            property <length> my0: 0px;
+            property <length> mx1: 0px;
+            property <length> my1: 0px;
+            // Pointer position inside the *visible* area (not the scrolled
+            // content), so the marquee keeps growing while the view
+            // auto-scrolls under a held pointer.
+            property <length> pointer-vis-y: 0px;
+            width: sv.viewport-width;
+            height: sv.viewport-height;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    self.right-down = false;
+                    self.left-down = true;
+                    self.marquee-active = false;
+                    self.mx0 = self.mouse-x;
+                    self.my0 = self.mouse-y;
+                    self.mx1 = self.mouse-x;
+                    self.my1 = self.mouse-y;
+                    self.pointer-vis-y = sv.viewport-y + self.mouse-y;
+                    root.background-pressed(e.modifiers.control || e.modifiers.shift);
+                }
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                    self.left-down = false;
+                    self.marquee-active = false;
+                    self.right-down = true;
+                }
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                    self.right-down = false;
+                    root.background-context({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                }
+                if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    if self.marquee-active {
+                        root.marquee-ended();
+                    }
+                    self.left-down = false;
+                    self.marquee-active = false;
+                    self.right-down = false;
+                }
+            }
+            moved => {
+                if self.left-down && self.pressed {
+                    self.pointer-vis-y = sv.viewport-y + self.mouse-y;
+                    self.mx1 = clamp(self.mouse-x, 0px, sv.viewport-width);
+                    self.my1 = clamp(self.mouse-y, 0px, sv.viewport-height);
+                    if !self.marquee-active && (abs(self.mx1 - self.mx0) > 6px || abs(self.my1 - self.my0) > 6px) {
+                        self.marquee-active = true;
+                    }
+                    if self.marquee-active {
+                        root.marquee-changed(
+                            floor(min(self.mx0, self.mx1) / 1px),
+                            floor(min(self.my0, self.my1) / 1px),
+                            floor(max(self.mx0, self.mx1) / 1px),
+                            floor(max(self.my0, self.my1) / 1px)
+                        );
+                    }
+                }
+            }
+            scroll-event(e) => {
+                if self.left-down && self.pressed {
+                    sv.viewport-y = clamp(sv.viewport-y + e.delta-y, root.marquee-max-scroll, 0px);
+                    self.my1 = clamp(self.pointer-vis-y - sv.viewport-y, 0px, sv.viewport-height);
+                    if !self.marquee-active && abs(self.my1 - self.my0) > 6px {
+                        self.marquee-active = true;
+                    }
+                    if self.marquee-active {
+                        root.marquee-changed(
+                            floor(min(self.mx0, self.mx1) / 1px),
+                            floor(min(self.my0, self.my1) / 1px),
+                            floor(max(self.mx0, self.mx1) / 1px),
+                            floor(max(self.my0, self.my1) / 1px)
+                        );
+                    }
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        for k in root.visible-rows * root.columns: tile := Rectangle {
+            property <int> idx: root.first-row * root.columns + k;
+            property <int> column-no: k - floor(k / root.columns) * root.columns;
+            property <int> row-no: root.first-row + floor(k / root.columns);
+            property <FileItem> item: root.files[idx];
+            property <bool> is-drop-target: root.drop-target-row == idx;
+            visible: idx < root.files.length;
+            x: root.pad + column-no * root.tile-w;
+            y: root.pad + row-no * root.tile-h;
+            width: root.tile-w - 4px;
+            height: root.tile-h - 4px;
+            border-radius: Theme.radius;
+            background: is-drop-target ? Theme.selected-hover : item.selected ? (ta.has-hover ? Theme.selected-hover : Theme.selected) : ta.has-hover ? Theme.hover : transparent;
+            border-width: is-drop-target ? 2px : item.selected ? 1px : 0px;
+            border-color: is-drop-target ? Theme.accent : Theme.selected-border;
+
+            ta := TouchArea {
+                property <bool> left-down: false;
+                property <bool> right-down: false;
+                property <bool> dragging: false;
+                property <length> down-x: 0px;
+                property <length> down-y: 0px;
+                // A plain press on an already-selected item in a multi-selection
+                // keeps the selection until release, so a multi-selection can be dragged.
+                property <bool> press-deferred: false;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        self.right-down = false;
+                        self.left-down = true;
+                        self.dragging = false;
+                        self.down-x = self.mouse-x;
+                        self.down-y = self.mouse-y;
+                        self.press-deferred = tile.item.selected && root.multi-selection && !e.modifiers.control && !e.modifiers.shift;
+                        if !self.press-deferred {
+                            root.item-pressed(tile.idx, e.modifiers.control, e.modifiers.shift);
+                        }
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.press-deferred && !self.dragging {
+                        root.item-pressed(tile.idx, false, false);
+                    }
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                        self.left-down = false;
+                        self.dragging = false;
+                        self.right-down = true;
+                    }
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                        self.right-down = false;
+                        root.item-context(tile.idx, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                    }
+                    if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        self.left-down = false;
+                        self.dragging = false;
+                        self.press-deferred = false;
+                        self.right-down = false;
+                    }
+                }
+                moved => {
+                    if self.left-down && !self.dragging && root.rename-row < 0 {
+                        if abs(self.mouse-x - self.down-x) > 4px || abs(self.mouse-y - self.down-y) > 4px {
+                            self.dragging = true;
+                            self.left-down = false;
+                            root.item-drag-started(tile.idx);
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                opacity: tile.item.dimmed ? 0.5 : 1.0;
+                padding: 6px;
+                spacing: 4px;
+                Rectangle {
+                    height: 68px;
+                    if tile.item.has-thumb: Rectangle {
+                        width: 88px;
+                        height: 64px;
+                        border-radius: Theme.radius-small;
+                        background: Theme.card-bg;
+                        border-width: 1px;
+                        border-color: Theme.card-border;
+                        clip: true;
+                        Image {
+                            source: tile.item.thumb;
+                            width: parent.width - 4px;
+                            height: parent.height - 4px;
+                            x: 2px;
+                            y: 2px;
+                            image-fit: contain;
+                        }
+                    }
+                    if !tile.item.has-thumb: Image {
+                        source: tile.item.icon;
+                        width: 42px;
+                        height: 42px;
+                        image-fit: contain;
+                    }
+                }
+                Text {
+                    visible: root.rename-row != tile.idx;
+                    text: tile.item.name;
+                    font-size: Theme.font-size-small;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: top;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    height: 32px;
+                }
+            }
+        }
+
+        // Floating inline rename editor for GridView
+        Rectangle {
+            property <int> r-idx: max(0, root.rename-row);
+            property <int> r-col: r-idx - floor(r-idx / root.columns) * root.columns;
+            property <int> r-row: floor(r-idx / root.columns);
+            visible: root.rename-row >= 0 && root.rename-row < root.files.length;
+            x: root.pad + r-col * root.tile-w + 2px;
+            y: root.pad + r-row * root.tile-h + 78px;
+            width: root.tile-w - 8px;
+            height: 24px;
+            border-radius: 3px;
+            background: Theme.field-bg;
+            border-width: 1px;
+            border-color: Theme.accent;
+            clip: true;
+
+            grid-inline-input := TextInput {
+                property <bool> was-focused: false;
+                x: 4px;
+                width: parent.width - 8px;
+                height: parent.height;
+                text <=> root.rename-text;
+                color: Theme.text;
+                font-size: Theme.font-size-small;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.selected-border;
+                selection-foreground-color: Theme.text;
+                accepted => { self.was-focused = false; root.rename-committed(self.text); }
+                changed has-focus => {
+                    if self.has-focus {
+                        self.was-focused = true;
+                    } else if self.was-focused && root.rename-row >= 0 {
+                        self.was-focused = false;
+                        root.rename-committed(self.text);
+                    }
+                }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        self.was-focused = false;
+                        root.rename-cancelled();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
+
+        // Rubber-band (marquee) selection rectangle
+        if bg-ta.marquee-active: Rectangle {
+            x: min(bg-ta.mx0, bg-ta.mx1);
+            y: min(bg-ta.my0, bg-ta.my1);
+            width: abs(bg-ta.mx1 - bg-ta.mx0);
+            height: abs(bg-ta.my1 - bg-ta.my0);
+            background: Theme.selected;
+            border-width: 1px;
+            border-color: Theme.accent;
+            border-radius: 2px;
+        }
+    }
+
+    // See DetailsView: auto-scroll while a marquee drag is held near or beyond an edge.
+    property <length> marquee-max-scroll: min(0px, sv.visible-height - sv.viewport-height);
+    property <length> marquee-scroll-step:
+        bg-ta.pointer-vis-y < 40px
+            ? clamp((40px - bg-ta.pointer-vis-y) * 0.35, 4px, 28px)
+            : (bg-ta.pointer-vis-y > sv.visible-height - 40px
+                ? -clamp((bg-ta.pointer-vis-y - (sv.visible-height - 40px)) * 0.35, 4px, 28px)
+                : 0px);
+
+    marquee-scroller := Timer {
+        interval: 16ms;
+        running: bg-ta.marquee-active && (
+            (root.marquee-scroll-step > 0px && sv.viewport-y < 0px) ||
+            (root.marquee-scroll-step < 0px && sv.viewport-y > root.marquee-max-scroll)
+        );
+        triggered => {
+            sv.viewport-y = clamp(sv.viewport-y + root.marquee-scroll-step, root.marquee-max-scroll, 0px);
+            bg-ta.my1 = clamp(bg-ta.pointer-vis-y - sv.viewport-y, 0px, sv.viewport-height);
+            root.marquee-changed(
+                floor(min(bg-ta.mx0, bg-ta.mx1) / 1px),
+                floor(min(bg-ta.my0, bg-ta.my1) / 1px),
+                floor(max(bg-ta.mx0, bg-ta.mx1) / 1px),
+                floor(max(bg-ta.my0, bg-ta.my1) / 1px)
+            );
+        }
+    }
+}
+
+// Home and This PC: pinned folder tiles, drive cards, and Recent Files list.
+export component HomeView inherits Rectangle {
+    in property <bool> show-pinned: true;
+    in property <[FileItem]> pinned;
+    in property <[FileItem]> drives;
+    in property <[FileItem]> recent;
+    in property <string> drop-target-path;
+    callback open(path: string);
+    callback item-context(path: string, is-drive: bool, position: Point);
+    callback recent-activated(path: string);
+    callback recent-context(path: string, position: Point);
+    property <string> selected-path;
+    property <string> last-click-path;
+    property <duration> last-click-at: -10s;
+
+    property <length> tile-w: 108px;
+    property <length> card-w: 264px;
+    property <length> card-h: 76px;
+    property <int> tile-cols: max(1, floor((sv.visible-width - 40px) / tile-w));
+    property <int> card-cols: max(1, floor((sv.visible-width - 40px + 10px) / (card-w + 10px)));
+    property <length> pinned-h: show-pinned ? 34px + ceil(pinned.length / tile-cols) * 108px + 14px : 0px;
+    property <length> drives-h: 34px + ceil(drives.length / card-cols) * (card-h + 10px);
+    property <length> recent-h: (show-pinned && recent.length > 0) ? 40px + recent.length * Theme.row-height + 16px : 0px;
+
+    public function reset-scroll() { sv.viewport-y = 0; }
+    public pure function path-at(win-x: length, win-y: length) -> string {
+        if win-x < self.absolute-position.x + 20px || win-x >= self.absolute-position.x + self.width - 20px {
+            return "";
+        }
+        if win-y < self.absolute-position.y || win-y >= self.absolute-position.y + self.height {
+            return "";
+        }
+        if root.show-pinned && (win-y - self.absolute-position.y - sv.viewport-y) >= 50px && (win-y - self.absolute-position.y - sv.viewport-y) < (16px + root.pinned-h - 14px) {
+            if floor((win-x - self.absolute-position.x - 20px) / root.tile-w) < root.tile-cols {
+                if (floor((win-y - self.absolute-position.y - sv.viewport-y - 50px) / 108px) * root.tile-cols + floor((win-x - self.absolute-position.x - 20px) / root.tile-w)) < root.pinned.length {
+                    return root.pinned[floor((win-y - self.absolute-position.y - sv.viewport-y - 50px) / 108px) * root.tile-cols + floor((win-x - self.absolute-position.x - 20px) / root.tile-w)].path;
+                }
+            }
+        }
+        if (win-y - self.absolute-position.y - sv.viewport-y) >= (16px + root.pinned-h + 34px) && (win-y - self.absolute-position.y - sv.viewport-y) < (16px + root.pinned-h + root.drives-h) {
+            if floor((win-x - self.absolute-position.x - 20px) / (root.card-w + 10px)) < root.card-cols {
+                if (floor((win-y - self.absolute-position.y - sv.viewport-y - (16px + root.pinned-h + 34px)) / (root.card-h + 10px)) * root.card-cols + floor((win-x - self.absolute-position.x - 20px) / (root.card-w + 10px))) < root.drives.length {
+                    return root.drives[floor((win-y - self.absolute-position.y - sv.viewport-y - (16px + root.pinned-h + 34px)) / (root.card-h + 10px)) * root.card-cols + floor((win-x - self.absolute-position.x - 20px) / (root.card-w + 10px))].path;
+                }
+            }
+        }
+        return "";
+    }
+
+    sv := ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, 16px + pinned-h + drives-h + recent-h + 20px);
+
+        TouchArea {
+            width: sv.viewport-width;
+            height: sv.viewport-height;
+            clicked => { root.selected-path = ""; }
+        }
+
+        if show-pinned: Rectangle {
+            x: 20px;
+            y: 16px;
+            width: sv.viewport-width - 40px;
+            height: root.pinned-h;
+
+            HorizontalLayout {
+                y: 0;
+                height: 26px;
+                spacing: 8px;
+                alignment: start;
+                Image {
+                    source: Icons.pin;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-tertiary;
+                }
+                Text {
+                    text: "Quick Access";
+                    font-size: Theme.font-size;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            for item[i] in root.pinned: Rectangle {
+                property <bool> is-drop-target: root.drop-target-path == item.path;
+                x: (i - floor(i / root.tile-cols) * root.tile-cols) * root.tile-w;
+                y: 34px + floor(i / root.tile-cols) * 108px;
+                width: root.tile-w - 6px;
+                height: 102px;
+                border-radius: Theme.radius;
+                background: is-drop-target ? Theme.selected-hover : root.selected-path == item.path ? (pta.has-hover ? Theme.selected-hover : Theme.selected) : pta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: is-drop-target ? 2px : 1px;
+                border-color: is-drop-target ? Theme.accent : root.selected-path == item.path ? Theme.selected-border : Theme.card-border;
+                pta := TouchArea {
+                    property <bool> right-down: false;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            self.right-down = false;
+                            if root.last-click-path == item.path && animation-tick() - root.last-click-at <= 500ms {
+                                root.last-click-path = "";
+                                root.last-click-at = -10s;
+                                root.open(item.path);
+                            } else {
+                                root.selected-path = item.path;
+                                root.last-click-path = item.path;
+                                root.last-click-at = animation-tick();
+                            }
+                        }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                            root.selected-path = item.path;
+                            root.last-click-path = "";
+                            self.right-down = true;
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                            self.right-down = false;
+                            root.item-context(item.path, false, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                        }
+                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                            self.right-down = false;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    alignment: center;
+                    Rectangle {
+                        height: 44px;
+                        Image {
+                            source: item.icon;
+                            width: 38px;
+                            height: 38px;
+                            image-fit: contain;
+                        }
+                    }
+                    Text {
+                        text: item.name;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 20px;
+            y: 16px + root.pinned-h;
+            width: sv.viewport-width - 40px;
+            height: root.drives-h;
+
+            HorizontalLayout {
+                y: 0;
+                height: 26px;
+                spacing: 8px;
+                alignment: start;
+                Image {
+                    source: Icons.hard-drive;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-tertiary;
+                }
+                Text {
+                    text: "Storage";
+                    font-size: Theme.font-size;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.drives.length == 0: Text {
+                y: 36px;
+                text: "Looking for drives…";
+                color: Theme.text-secondary;
+                font-size: Theme.font-size-small;
+            }
+
+            for drive[i] in root.drives: Rectangle {
+                property <bool> is-drop-target: root.drop-target-path == drive.path;
+                x: (i - floor(i / root.card-cols) * root.card-cols) * (root.card-w + 10px);
+                y: 34px + floor(i / root.card-cols) * (root.card-h + 10px);
+                width: root.card-w;
+                height: root.card-h;
+                border-radius: Theme.radius;
+                background: is-drop-target ? Theme.selected-hover : root.selected-path == drive.path ? Theme.selected : dta.has-hover ? Theme.hover : Theme.card-bg;
+                border-width: is-drop-target ? 2px : 1px;
+                border-color: is-drop-target ? Theme.accent : root.selected-path == drive.path ? Theme.selected-border : Theme.card-border;
+                dta := TouchArea {
+                    property <bool> right-down: false;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            self.right-down = false;
+                            if root.last-click-path == drive.path && animation-tick() - root.last-click-at <= 500ms {
+                                root.last-click-path = "";
+                                root.last-click-at = -10s;
+                                root.open(drive.path);
+                            } else {
+                                root.selected-path = drive.path;
+                                root.last-click-path = drive.path;
+                                root.last-click-at = animation-tick();
+                            }
+                        }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                            root.selected-path = drive.path;
+                            root.last-click-path = "";
+                            self.right-down = true;
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                            self.right-down = false;
+                            root.item-context(drive.path, true, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                        }
+                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                            self.right-down = false;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    Image {
+                        source: drive.icon;
+                        width: 36px;
+                        height: 36px;
+                        y: (parent.height - self.height) / 2;
+                        image-fit: contain;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 5px;
+                        Text {
+                            text: drive.name;
+                            font-size: Theme.font-size-small;
+                            font-weight: 600;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        UsageBar {
+                            value: drive.usage;
+                        }
+                        Text {
+                            text: drive.detail;
+                            font-size: Theme.font-size-xs;
+                            color: Theme.text-secondary;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recent Files section on Home
+        if show-pinned && recent.length > 0: Rectangle {
+            x: 20px;
+            y: 16px + root.pinned-h + root.drives-h + 8px;
+            width: sv.viewport-width - 40px;
+            height: root.recent-h;
+
+            HorizontalLayout {
+                y: 0;
+                height: 26px;
+                spacing: 8px;
+                alignment: start;
+                Image {
+                    source: Icons.file-text;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-tertiary;
+                }
+                Text {
+                    text: "Recent Files";
+                    font-size: Theme.font-size;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            for rec[i] in root.recent: Rectangle {
+                y: 34px + i * Theme.row-height;
+                width: parent.width;
+                height: Theme.row-height;
+                border-radius: Theme.radius-small;
+                background: root.selected-path == rec.path ? (rta.has-hover ? Theme.selected-hover : Theme.selected) : rta.has-hover ? Theme.hover : transparent;
+                border-width: root.selected-path == rec.path ? 1px : 0px;
+                border-color: Theme.selected-border;
+
+                rta := TouchArea {
+                    property <bool> right-down: false;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            self.right-down = false;
+                            if root.last-click-path == rec.path && animation-tick() - root.last-click-at <= 500ms {
+                                root.last-click-path = "";
+                                root.last-click-at = -10s;
+                                root.recent-activated(rec.path);
+                            } else {
+                                root.selected-path = rec.path;
+                                root.last-click-path = rec.path;
+                                root.last-click-at = animation-tick();
+                            }
+                        }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                            root.selected-path = rec.path;
+                            root.last-click-path = "";
+                            self.right-down = true;
+                        }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.right-down {
+                            self.right-down = false;
+                            root.recent-context(rec.path, { x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                        }
+                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                            self.right-down = false;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Image {
+                        source: rec.icon;
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        image-fit: contain;
+                    }
+                    Text {
+                        width: max(140px, parent.width * 0.36);
+                        text: rec.name;
+                        font-size: Theme.font-size;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: rec.detail;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-tertiary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: 130px;
+                        text: rec.modified-text;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Always-visible right inspector panel displaying previews and metadata.
+export component PreviewPanel inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    in property <image> preview-image;
+    in property <bool> has-image;
+    in property <string> text-snippet;
+    in property <[PreviewMeta]> meta;
+    in property <bool> in-folder;
+    in property <bool> has-selection;
+    callback command(name: string);
+    callback expand();
+
+    width: 268px;
+    background: Theme.panel-bg;
+
+    // Hairline left divider
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.divider;
+    }
+
+    VerticalLayout {
+        padding-left: 1px;
+        // Inspector header
+        Rectangle {
+            height: 28px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                Text {
+                    text: "Inspector";
+                    font-size: Theme.font-size-xs;
+                    font-weight: 600;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton {
+                    width: 22px;
+                    height: 22px;
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.maximize;
+                    icon-size: 13px;
+                    clicked => { root.expand(); }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            viewport-width: self.visible-width;
+            viewport-height: body.preferred-height;
+
+            body := VerticalLayout {
+                width: parent.width;
+                padding: 12px;
+                spacing: 12px;
+                alignment: start;
+
+                // Visual Preview Box (Image, Text/Code Snippet, or Native Icon)
+                if root.has-image: Rectangle {
+                    height: 156px;
+                    border-radius: Theme.radius;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+                    Image {
+                        x: 6px;
+                        y: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height - 12px;
+                        source: root.preview-image;
+                        image-fit: contain;
+                    }
+                }
+                if !root.has-image && root.text-snippet != "": Rectangle {
+                    height: 164px;
+                    border-radius: Theme.radius;
+                    background: Theme.code-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    clip: true;
+                    ScrollView {
+                        viewport-width: self.visible-width;
+                        viewport-height: max(self.visible-height, snippet-txt.preferred-height + 16px);
+                        snippet-txt := Text {
+                            x: 10px;
+                            y: 8px;
+                            width: parent.width - 20px;
+                            text: root.text-snippet;
+                            font-family: "Consolas";
+                            font-size: Theme.font-size-xs;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if !root.has-image && root.text-snippet == "": Rectangle {
+                    height: 84px;
+                    border-radius: Theme.radius;
+                    background: Theme.card-bg;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    Image {
+                        source: root.icon;
+                        width: 44px;
+                        height: 44px;
+                        image-fit: contain;
+                    }
+                }
+
+                // Title & Type Subtitle
+                VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: root.title;
+                        font-size: Theme.font-size;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    if root.subtitle != "": Text {
+                        text: root.subtitle;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-secondary;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                // Key-Value Metadata Inspector Rows
+                VerticalLayout {
+                    spacing: 8px;
+                    for row in root.meta: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            width: 74px;
+                            text: row.label;
+                            font-size: Theme.font-size-xs;
+                            color: Theme.text-tertiary;
+                            vertical-alignment: top;
+                            overflow: elide;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: row.value;
+                            font-size: Theme.font-size-small;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.in-folder: Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                if root.in-folder: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    if root.has-selection: CommandButton {
+                        icon: Icons.external-link;
+                        text: "Open";
+                        subtle-border: true;
+                        clicked => { root.command("open"); }
+                    }
+                    CommandButton {
+                        icon: Icons.info;
+                        text: "Properties";
+                        subtle-border: true;
+                        clicked => { root.command("properties"); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Centered expanded Inspector modal with translucent backdrop and independently
+// scrollable preview and metadata panes.
+export component InspectorModal inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    in property <image> preview-image;
+    in property <bool> has-image;
+    in property <string> text-snippet;
+    in property <[PreviewMeta]> meta;
+    in property <bool> in-folder;
+    in property <bool> has-selection;
+    callback command(name: string);
+    callback closed();
+
+    public function focus-modal() { scope.focus(); }
+
+    background: Theme.modal-scrim;
+
+    TouchArea {
+        clicked => { root.closed(); }
+    }
+
+    scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == " " {
+                root.closed();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: clamp(root.width - 120px, 520px, 880px);
+            height: clamp(root.height - 96px, 400px, 680px);
+            border-radius: 8px;
+            background: Theme.dialog-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            drop-shadow-blur: 28px;
+            drop-shadow-color: #00000050;
+            drop-shadow-offset-y: 8px;
+            clip: true;
+
+            TouchArea { }
+
+            VerticalLayout {
+                // Header bar
+                Rectangle {
+                    height: 44px;
+                    background: Theme.chrome-bg;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        Image {
+                            source: root.icon;
+                            width: 20px;
+                            height: 20px;
+                            y: (parent.height - self.height) / 2;
+                            image-fit: contain;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: root.title;
+                                font-size: Theme.font-size;
+                                font-weight: 600;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            if root.subtitle != "": Text {
+                                text: root.subtitle;
+                                font-size: Theme.font-size-xs;
+                                color: Theme.text-secondary;
+                                overflow: elide;
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.x;
+                            icon-size: 14px;
+                            clicked => { root.closed(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                // Body: independently scrollable preview (left) and metadata (right)
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    // Left preview pane
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: Theme.content-bg;
+
+                        if root.has-image: Rectangle {
+                            x: 16px;
+                            y: 16px;
+                            width: parent.width - 32px;
+                            height: parent.height - 32px;
+                            border-radius: Theme.radius;
+                            background: Theme.card-bg;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            clip: true;
+                            Image {
+                                x: 10px;
+                                y: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height - 20px;
+                                source: root.preview-image;
+                                image-fit: contain;
+                            }
+                        }
+                        if !root.has-image && root.text-snippet != "": Rectangle {
+                            x: 16px;
+                            y: 16px;
+                            width: parent.width - 32px;
+                            height: parent.height - 32px;
+                            border-radius: Theme.radius;
+                            background: Theme.code-bg;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            clip: true;
+                            ScrollView {
+                                viewport-width: self.visible-width;
+                                viewport-height: max(self.visible-height, modal-code.preferred-height + 24px);
+                                modal-code := Text {
+                                    x: 14px;
+                                    y: 12px;
+                                    width: parent.width - 28px;
+                                    text: root.text-snippet;
+                                    font-family: "Consolas";
+                                    font-size: Theme.font-size-small;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        if !root.has-image && root.text-snippet == "": VerticalLayout {
+                            alignment: center;
+                            spacing: 12px;
+                            Image {
+                                source: root.icon;
+                                width: 64px;
+                                height: 64px;
+                                x: (parent.width - self.width) / 2;
+                                image-fit: contain;
+                            }
+                            Text {
+                                text: root.title;
+                                font-size: Theme.font-size-title;
+                                font-weight: 600;
+                                color: Theme.text;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            if root.subtitle != "": Text {
+                                text: root.subtitle;
+                                font-size: Theme.font-size-small;
+                                color: Theme.text-secondary;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 1px;
+                        background: Theme.divider;
+                    }
+
+                    // Right metadata pane (independently scrollable)
+                    Rectangle {
+                        width: 268px;
+                        background: Theme.panel-bg;
+
+                        ScrollView {
+                            viewport-width: self.visible-width;
+                            viewport-height: modal-meta-body.preferred-height;
+
+                            modal-meta-body := VerticalLayout {
+                                width: parent.width;
+                                padding: 14px;
+                                spacing: 12px;
+                                alignment: start;
+
+                                Text {
+                                    text: "Details";
+                                    font-size: Theme.font-size-xs;
+                                    font-weight: 600;
+                                    color: Theme.text-tertiary;
+                                }
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    for row in root.meta: HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Text {
+                                            width: 74px;
+                                            text: row.label;
+                                            font-size: Theme.font-size-xs;
+                                            color: Theme.text-tertiary;
+                                            vertical-alignment: top;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: row.value;
+                                            font-size: Theme.font-size-small;
+                                            color: Theme.text-secondary;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                if root.in-folder: Rectangle {
+                                    height: 1px;
+                                    background: Theme.divider;
+                                }
+                                if root.in-folder: HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    if root.has-selection: CommandButton {
+                                        icon: Icons.external-link;
+                                        text: "Open";
+                                        subtle-border: true;
+                                        clicked => { root.closed(); root.command("open"); }
+                                    }
+                                    CommandButton {
+                                        icon: Icons.info;
+                                        text: "Properties";
+                                        subtle-border: true;
+                                        clicked => { root.closed(); root.command("properties"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Breadcrumb address bar. Clicking empty space switches to a text field.
+export component AddressBar inherits Rectangle {
+    in property <[Crumb]> crumbs;
+    in property <string> path-text;
+    callback navigate(key: string);
+    callback submitted(text: string);
+    callback done();
+    out property <bool> editing: false;
+
+    public function start-edit() {
+        root.editing = true;
+        field.text = root.path-text;
+        field.focus();
+        field.select-all();
+    }
+
+    height: 28px;
+
+    field := TextField {
+        width: parent.width;
+        height: parent.height;
+        visible: root.editing;
+        accepted(text) => {
+            root.editing = false;
+            root.submitted(text);
+            root.done();
+        }
+        escape => {
+            root.editing = false;
+            root.done();
+        }
+        changed has-focus => {
+            if !self.has-focus { root.editing = false; }
+        }
+    }
+
+    if !root.editing: Rectangle {
+        border-radius: Theme.radius-small;
+        background: Theme.field-bg;
+        border-width: 1px;
+        border-color: Theme.field-border;
+        clip: true;
+
+        TouchArea {
+            mouse-cursor: MouseCursor.text;
+            clicked => { root.start-edit(); }
+        }
+
+        crumb-row := HorizontalLayout {
+            x: min(4px, parent.width - self.preferred-width - 4px);
+            padding-left: 4px;
+            spacing: 0px;
+            alignment: start;
+            for crumb[i] in root.crumbs: HorizontalLayout {
+                if i > 0: Image {
+                    source: Icons.chevron-right;
+                    width: 11px;
+                    height: 11px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-tertiary;
+                }
+                Rectangle {
+                    border-radius: Theme.radius-small;
+                    background: cta.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: crumb.label;
+                            font-size: Theme.font-size-small;
+                            color: i == root.crumbs.length - 1 ? Theme.text : Theme.text-secondary;
+                            font-weight: i == root.crumbs.length - 1 ? 600 : 400;
+                            vertical-alignment: center;
+                        }
+                    }
+                    cta := TouchArea {
+                        clicked => { root.navigate(crumb.key); }
+                    }
+                }
+            }
+        }
+
+        // When the path is wider than the field, the leading crumbs are cut
+        // off; cover the cut edge with an ellipsis that opens the path editor.
+        if crumb-row.preferred-width > parent.width - 8px: Rectangle {
+            x: 1px;
+            y: 1px;
+            width: 24px;
+            height: parent.height - 2px;
+            border-radius: Theme.radius-small;
+            background: Theme.field-bg;
+            Text {
+                text: "…";
+                font-size: Theme.font-size-small;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            TouchArea {
+                clicked => { root.start-edit(); }
+            }
+        }
+    }
+}
+
+// Modal dialog: 1 = text prompt, 2 = confirmation, 3 = message.
+export component Dialog inherits Rectangle {
+    in property <int> kind;
+    in property <string> title;
+    in property <string> message;
+    in property <string> ok-text: "OK";
+    in property <bool> danger: false;
+    in-out property <string> input-text;
+    callback accepted();
+    callback cancelled();
+
+    public function focus-input(select-end: int) {
+        if kind == 1 {
+            input.focus();
+            input.set-selection-offsets(0, select-end);
+        } else {
+            scope.focus();
+        }
+    }
+
+    background: Theme.scrim;
+
+    TouchArea { }
+
+    scope := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            if e.text == Key.Return {
+                root.accepted();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: 400px;
+            height: layout.preferred-height;
+            border-radius: 6px;
+            background: Theme.dialog-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: #00000038;
+            drop-shadow-offset-y: 6px;
+
+            layout := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: root.title;
+                    font-size: Theme.font-size-title;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if root.message != "": Text {
+                    text: root.message;
+                    font-size: Theme.font-size-small;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    visible: root.kind == 1;
+                    height: root.kind == 1 ? 30px : 0px;
+                    border-radius: Theme.radius-small;
+                    background: Theme.field-bg;
+                    border-width: 1px;
+                    border-color: input.has-focus ? Theme.field-border-focus : Theme.field-border;
+                    input := TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text <=> root.input-text;
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        vertical-alignment: center;
+                        single-line: true;
+                        selection-background-color: Theme.selected-border;
+                        selection-foreground-color: Theme.text;
+                        accepted => { root.accepted(); }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                root.cancelled();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: root.ok-text;
+                        primary: true;
+                        min-width: 88px;
+                        clicked => { root.accepted(); }
+                    }
+                    if root.kind != 3: Button {
+                        text: "Cancel";
+                        min-width: 88px;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reusable browsing pane hosting DetailsView, GridView, HomeView and overlays.
+// When `is-split` is true, renders a compact header bar with focus indicator,
+// title, path hint, detach button, and close button.
+export component PaneView inherits Rectangle {
+    in property <bool> is-split: false;
+    in property <bool> is-active: true;
+    in property <string> title;
+    in property <string> path-hint;
+    in property <int> page;
+    in property <[FileItem]> files;
+    in property <[FileItem]> home-pinned;
+    in property <[FileItem]> drives;
+    in property <[FileItem]> home-recent;
+    in property <bool> multi-selection;
+    in property <int> view-mode;
+    in property <int> sort-column;
+    in property <bool> sort-ascending: true;
+    in property <length> date-w: 148px;
+    in property <length> type-w: 142px;
+    in property <length> size-w: 88px;
+    in property <int> rename-row: -1;
+    in property <int> drop-target-row: -1;
+    in property <string> drop-target-path;
+    in-out property <string> rename-text;
+    in property <string> error-text;
+    in property <string> empty-text;
+    in property <bool> dragging-pane: false;
+    in property <bool> drop-highlight: false;
+
+    callback focused();
+    callback close-pane();
+    callback detach-pane();
+    callback pane-drag-started(x: length, y: length);
+    callback pane-drag-moved(x: length, y: length);
+    callback pane-drag-ended(x: length, y: length);
+    callback pane-drag-cancelled();
+    callback sort-by(column: int);
+    callback column-resized(date-px: int, type-px: int, size-px: int);
+    callback item-pressed(index: int, ctrl: bool, shift: bool);
+    callback item-activated(index: int);
+    callback item-drag-started(index: int);
+    callback item-context(index: int, x: length, y: length);
+    callback background-pressed(additive: bool);
+    callback background-context(x: length, y: length);
+    callback marquee-changed(x0: int, y0: int, x1: int, y1: int);
+    callback marquee-ended();
+    callback rename-committed(text: string);
+    callback rename-cancelled();
+    callback navigate(key: string);
+    callback recent-activated(path: string);
+    callback recent-context(path: string, x: length, y: length);
+    callback sidebar-context(key: string, x: length, y: length);
+
+    public function reset-scroll() {
+        details.reset-scroll();
+        grid.reset-scroll();
+        home.reset-scroll();
+    }
+    public function ensure-visible(index: int) {
+        if view-mode == 0 { details.ensure-visible(index); } else { grid.ensure-visible(index); }
+    }
+    public function focus-rename(select-end: int) {
+        if view-mode == 0 { details.focus-rename(select-end); } else { grid.focus-rename(select-end); }
+    }
+    public function grid-columns() -> int { return view-mode == 1 ? grid.columns : 1; }
+    public function page-items() -> int { return view-mode == 1 ? grid.page-items : details.page-items; }
+    public pure function drop-hit-row(x: length, y: length) -> int {
+        if root.page == 0 && root.error-text == "" {
+            return root.view-mode == 0 ? details.row-at(x, y) : grid.tile-at(x, y);
+        }
+        return -1;
+    }
+    public pure function drop-hit-home-path(x: length, y: length) -> string {
+        if root.page != 0 {
+            return home.path-at(x, y);
+        }
+        return "";
+    }
+
+    background: Theme.content-bg;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Compact pane header bar (shown only when split).
+        if root.is-split: Rectangle {
+            height: 28px;
+            opacity: root.dragging-pane ? 0.5 : 1.0;
+            background: root.is-active ? Theme.chrome-bg : Theme.sidebar-bg;
+
+            TouchArea {
+                mouse-cursor: MouseCursor.grab;
+                property <bool> left-down: false;
+                property <bool> is-dragging: false;
+                property <length> down-x: 0px;
+                property <length> down-y: 0px;
+
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        self.left-down = true;
+                        self.is-dragging = false;
+                        self.down-x = self.mouse-x;
+                        self.down-y = self.mouse-y;
+                    } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                        if self.is-dragging {
+                            self.is-dragging = false;
+                            self.left-down = false;
+                            root.pane-drag-ended(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        } else if self.left-down {
+                            self.left-down = false;
+                            root.focused();
+                        }
+                    } else if e.kind == PointerEventKind.cancel {
+                        if self.is-dragging {
+                            self.is-dragging = false;
+                            root.pane-drag-cancelled();
+                        }
+                        self.left-down = false;
+                    }
+                }
+                moved => {
+                    if self.left-down {
+                        if !self.is-dragging && (abs(self.mouse-x - self.down-x) > 4px || abs(self.mouse-y - self.down-y) > 4px) {
+                            self.is-dragging = true;
+                            root.pane-drag-started(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        } else if self.is-dragging {
+                            root.pane-drag-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
+            }
+
+            if root.is-active: Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: 2px;
+                background: Theme.accent;
+            }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 4px;
+                spacing: 6px;
+
+                Image {
+                    source: Icons.folder;
+                    width: 13px;
+                    height: 13px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: root.is-active ? Theme.accent : Theme.text-tertiary;
+                }
+                Text {
+                    text: root.title;
+                    font-size: Theme.font-size-small;
+                    font-weight: root.is-active ? 600 : 400;
+                    color: root.is-active ? Theme.text : Theme.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.path-hint != "": Text {
+                    text: root.path-hint;
+                    font-size: Theme.font-size-small;
+                    color: Theme.text-tertiary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.path-hint == "": Rectangle { horizontal-stretch: 1; }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    icon: Icons.external-link;
+                    icon-size: 12px;
+                    clicked => { root.detach-pane(); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    icon: Icons.x;
+                    icon-size: 12px;
+                    clicked => { root.close-pane(); }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+
+        // Main browsing content.
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.content-bg;
+
+            details := DetailsView {
+                visible: root.page == 0 && root.view-mode == 0 && root.error-text == "";
+                files: root.files;
+                multi-selection: root.multi-selection;
+                sort-column: root.sort-column;
+                sort-ascending: root.sort-ascending;
+                date-w: root.date-w;
+                type-w: root.type-w;
+                size-w: root.size-w;
+                rename-row: root.rename-row;
+                drop-target-row: root.drop-target-row;
+                rename-text <=> root.rename-text;
+                sort-by(c) => { root.focused(); root.sort-by(c); }
+                column-resized(d, t, s) => { root.column-resized(d, t, s); }
+                item-pressed(i, c, s) => { root.focused(); root.item-pressed(i, c, s); }
+                item-activated(i) => { root.focused(); root.item-activated(i); }
+                item-drag-started(i) => { root.focused(); root.item-drag-started(i); }
+                item-context(i, p) => { root.focused(); root.item-context(i, p.x, p.y); }
+                background-pressed(add) => { root.focused(); root.background-pressed(add); }
+                background-context(p) => { root.focused(); root.background-context(p.x, p.y); }
+                marquee-changed(x0, y0, x1, y1) => { root.marquee-changed(x0, y0, x1, y1); }
+                marquee-ended => { root.marquee-ended(); }
+                rename-committed(t) => { root.rename-committed(t); }
+                rename-cancelled => { root.rename-cancelled(); }
+            }
+            grid := GridView {
+                visible: root.page == 0 && root.view-mode == 1 && root.error-text == "";
+                files: root.files;
+                multi-selection: root.multi-selection;
+                rename-row: root.rename-row;
+                drop-target-row: root.drop-target-row;
+                rename-text <=> root.rename-text;
+                item-pressed(i, c, s) => { root.focused(); root.item-pressed(i, c, s); }
+                item-activated(i) => { root.focused(); root.item-activated(i); }
+                item-drag-started(i) => { root.focused(); root.item-drag-started(i); }
+                item-context(i, p) => { root.focused(); root.item-context(i, p.x, p.y); }
+                background-pressed(add) => { root.focused(); root.background-pressed(add); }
+                background-context(p) => { root.focused(); root.background-context(p.x, p.y); }
+                marquee-changed(x0, y0, x1, y1) => { root.marquee-changed(x0, y0, x1, y1); }
+                marquee-ended => { root.marquee-ended(); }
+                rename-committed(t) => { root.rename-committed(t); }
+                rename-cancelled => { root.rename-cancelled(); }
+            }
+            home := HomeView {
+                visible: root.page != 0;
+                show-pinned: root.page == 1;
+                pinned: root.home-pinned;
+                drives: root.drives;
+                recent: root.home-recent;
+                drop-target-path: root.drop-target-path;
+                open(path) => { root.focused(); root.navigate(path); }
+                item-context(path, is-drive, p) => {
+                    root.focused();
+                    root.sidebar-context(path, p.x, p.y);
+                }
+                recent-activated(path) => { root.focused(); root.recent-activated(path); }
+                recent-context(path, p) => {
+                    root.focused();
+                    root.recent-context(path, p.x, p.y);
+                }
+            }
+
+            if root.page == 0 && root.error-text == "" && root.files.length == 0 && root.empty-text != "": Text {
+                y: 64px;
+                text: root.empty-text;
+                color: Theme.text-tertiary;
+                font-size: Theme.font-size-small;
+                horizontal-alignment: center;
+            }
+            if root.page == 0 && root.error-text != "": VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Image {
+                    source: Icons.alert;
+                    height: 28px;
+                    colorize: Theme.text-tertiary;
+                }
+                Text {
+                    text: root.error-text;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-size-small;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.drop-highlight: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.selected;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+}

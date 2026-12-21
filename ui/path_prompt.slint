@@ -1,0 +1,328 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+
+component CandidateList inherits Rectangle {
+    in property <[string]> candidates;
+    in property <[int]> candidate-kinds;
+    in property <int> selected-candidate: -1;
+    callback candidate-clicked(index: int);
+
+    changed selected-candidate => {
+        if root.selected-candidate >= 0 {
+            if root.selected-candidate * 28px < -sv.viewport-y {
+                sv.viewport-y = -root.selected-candidate * 28px;
+            } else if (root.selected-candidate + 1) * 28px + 4px > -sv.viewport-y + sv.visible-height {
+                sv.viewport-y = -((root.selected-candidate + 1) * 28px + 4px - sv.visible-height);
+            }
+        }
+    }
+
+    sv := ScrollView {
+        width: parent.width;
+        height: parent.height;
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, cand-list.preferred-height);
+
+        cand-list := VerticalLayout {
+            width: parent.width;
+            padding: 2px;
+
+            for name[i] in root.candidates: Rectangle {
+                height: 28px;
+                border-radius: Theme.radius-small;
+                background: i == root.selected-candidate
+                    ? Theme.selected
+                    : row-touch.has-hover
+                        ? Theme.hover
+                        : transparent;
+                border-width: i == root.selected-candidate ? 1px : 0px;
+                border-color: Theme.selected-border;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    Image {
+                        source: root.candidate-kinds[i] == 1 ? Icons.clock : Icons.folder;
+                        width: 13px;
+                        height: 13px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: i == root.selected-candidate ? Theme.accent : Theme.text-tertiary;
+                    }
+                    Text {
+                        text: name;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+
+                row-touch := TouchArea {
+                    clicked => { root.candidate-clicked(i); }
+                }
+            }
+        }
+    }
+}
+
+// Terminal-style "Go to Path" modal (Ctrl+Space). Rendered as a top-level
+// sibling overlay so keys never bubble to the explorer shortcut scope.
+export component PathPromptModal inherits Rectangle {
+    in-out property <string> text;
+    in property <string> base-hint;              // e.g. "From: E:\File Azis\Coding" or ""
+    in property <[string]> candidates;           // up to 100 matching folder names
+    in property <[int]> candidate-kinds;         // 0 = folder, 1 = history path
+    in property <string> ghost-text;              // inline completion suffix for input
+    in property <int> selected-candidate: -1;    // -1 when none highlighted yet
+    in property <int> total-candidates: 0;       // > candidates.length when truncated
+    in property <bool> no-matches: false;        // subtle 0-candidate indicator
+    in property <string> error-text;             // non-empty on missing path / access denied
+
+    callback edited(text: string);
+    callback tab-pressed(shift: bool);
+    callback candidate-moved(delta: int);
+    callback ghost-accepted();
+    callback ctrl-backspace();
+    callback submitted();
+    callback closed();
+    callback candidate-clicked(index: int);
+
+    public function focus-input(cursor-pos: int) {
+        input.focus();
+        input.set-selection-offsets(cursor-pos, cursor-pos);
+    }
+
+    background: Theme.scrim;
+
+    scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        key-pressed(e) => {
+            if e.text == Key.Escape || (e.modifiers.control && !e.modifiers.alt && e.text == " ") {
+                root.closed();
+                return accept;
+            }
+            if e.text == Key.Tab || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        TouchArea {
+            clicked => { root.closed(); }
+        }
+
+        card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: max(64px, (root.height - self.height) * 0.28);
+            width: clamp(root.width - 120px, 420px, 640px);
+            height: card-layout.preferred-height;
+            border-radius: 6px;
+            background: Theme.dialog-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000038;
+            drop-shadow-offset-y: 8px;
+
+            TouchArea { }
+
+            card-layout := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                // Header row
+                HorizontalLayout {
+                    spacing: 6px;
+                    Image {
+                        source: Icons.folder;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.accent;
+                    }
+                    Text {
+                        text: "Go to Path";
+                        font-size: Theme.font-size-small;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    if root.base-hint != "": Text {
+                        text: root.base-hint;
+                        font-size: Theme.font-size-xs;
+                        color: Theme.text-tertiary;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+
+                // Input box
+                Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-small;
+                    background: Theme.field-bg;
+                    border-width: 1.5px;
+                    border-color: root.error-text != ""
+                        ? Theme.danger
+                        : root.no-matches
+                            ? Theme.text-tertiary
+                            : input.has-focus
+                                ? Theme.field-border-focus
+                                : Theme.field-border;
+
+                    if root.text == "": Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        text: "Type a path… (Tab to complete)";
+                        font-size: Theme.font-size-small;
+                        color: Theme.text-tertiary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    prefix-measure := Text {
+                        x: 10px;
+                        text: root.text;
+                        font-family: "Consolas";
+                        font-size: Theme.font-size;
+                        color: transparent;
+                        vertical-alignment: center;
+                        visible: root.ghost-text != "";
+                    }
+
+                    if root.ghost-text != "": Text {
+                        x: 10px + prefix-measure.preferred-width;
+                        height: parent.height;
+                        text: root.ghost-text;
+                        font-family: "Consolas";
+                        font-size: Theme.font-size;
+                        color: Theme.text-tertiary;
+                        vertical-alignment: center;
+                    }
+
+                    input := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: parent.height;
+                        text <=> root.text;
+                        single-line: true;
+                        font-family: "Consolas";
+                        font-size: Theme.font-size;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        selection-background-color: Theme.selected-border;
+                        selection-foreground-color: Theme.text;
+                        accessible-role: text-input;
+                        edited => { root.edited(self.text); }
+                        accepted => { root.submitted(); }
+                        key-pressed(e) => {
+                            if e.modifiers.control && !e.modifiers.alt && e.text == " " {
+                                root.closed();
+                                return accept;
+                            }
+                            if e.modifiers.control && !e.modifiers.alt && e.text == Key.Backspace {
+                                root.ctrl-backspace();
+                                return accept;
+                            }
+                            if root.candidates.length > 0 && e.text == Key.DownArrow {
+                                root.candidate-moved(1);
+                                return accept;
+                            }
+                            if root.candidates.length > 0 && e.text == Key.UpArrow {
+                                root.candidate-moved(-1);
+                                return accept;
+                            }
+                            if root.ghost-text != ""
+                                && e.text == Key.RightArrow
+                                && !e.modifiers.control
+                                && !e.modifiers.alt
+                                && !e.modifiers.shift
+                            {
+                                root.ghost-accepted();
+                                return accept;
+                            }
+                            if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
+                                root.tab-pressed(true);
+                                return accept;
+                            }
+                            if e.text == Key.Tab {
+                                root.tab-pressed(false);
+                                return accept;
+                            }
+                            if e.text == Key.Escape {
+                                root.closed();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+
+                // Error banner
+                if root.error-text != "": HorizontalLayout {
+                    spacing: 6px;
+                    Image {
+                        source: Icons.alert;
+                        width: 13px;
+                        height: 13px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.danger;
+                    }
+                    Text {
+                        text: root.error-text;
+                        font-size: Theme.font-size-small;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                // Subtle 0-candidate indicator
+                if root.no-matches && root.error-text == "": Text {
+                    text: "No matching folders";
+                    font-size: Theme.font-size-xs;
+                    color: Theme.text-tertiary;
+                }
+
+                // Candidate list
+                if root.candidates.length > 0: VerticalLayout {
+                    spacing: 0px;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                    CandidateList {
+                        height: min(220px, root.candidates.length * 28px + 4px);
+                        candidates: root.candidates;
+                        candidate-kinds: root.candidate-kinds;
+                        selected-candidate: root.selected-candidate;
+                        candidate-clicked(i) => { root.candidate-clicked(i); }
+                    }
+                    if root.total-candidates > root.candidates.length: Text {
+                        text: "Showing \{root.candidates.length} of \{root.total-candidates} folders";
+                        font-size: Theme.font-size-xs;
+                        color: Theme.text-tertiary;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                // Footer hint row
+                Text {
+                    text: "Up/Down select · Tab complete · Right accept · Enter open · Esc close";
+                    font-size: Theme.font-size-xs;
+                    color: Theme.text-tertiary;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

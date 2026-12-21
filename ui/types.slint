@@ -1,0 +1,78 @@
+// Data structures shared between the Slint UI and Rust (src/app.rs fills them).
+
+// One row/tile in the file list, or a card on the Home / This PC page.
+export struct FileItem {
+    name: string,
+    path: string,
+    is-dir: bool,
+    type-name: string,
+    size-text: string,
+    modified-text: string,
+    icon: image,
+    thumb: image,
+    has-thumb: bool,
+    selected: bool,
+    // Hidden or cut items are drawn semi-transparent, like Explorer.
+    dimmed: bool,
+    // Drives only: used fraction (0..1) and "X free of Y".
+    usage: float,
+    detail: string,
+}
+
+export struct TabItem {
+    title: string,
+    is-split: bool,
+    secondary-title: string,
+    pane-count: int,
+    pane1-title: string,
+    pane2-title: string,
+}
+
+export struct PaneRect {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
+export struct DividerRect {
+    visible: bool,
+    node-id: int,
+    horizontal: bool,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    parent-origin: float,
+    parent-span: float,
+    ratio: float,
+}
+
+export struct PaneState {
+    title: string,
+    path-hint: string,
+    page: int,
+    view-mode: int,
+    sort-column: int,
+    sort-ascending: bool,
+    error-text: string,
+    empty-text: string,
+    multi-selection: bool,
+}
+
+// Sidebar entry. `icon-key` selects a Lucide icon (see Icons.nav).
+export struct NavItem {
+    label: string,
+    key: string,
+    icon-key: string,
+}
+
+export struct Crumb {
+    label: string,
+    key: string,
+}
+
+export struct PreviewMeta {
+    label: string,
+    value: string,
+}

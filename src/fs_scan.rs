@@ -50,6 +50,8 @@ pub struct FsEntry {
 /// Extension (or "<dir>") -> (icon index, type name).
 type TypeCache = Mutex<HashMap<String, (i32, Arc<str>)>>;
 
+const TYPE_CACHE_CAPACITY: usize = 512;
+
 fn type_cache() -> &'static TypeCache {
     static CACHE: OnceLock<TypeCache> = OnceLock::new();
     CACHE.get_or_init(Default::default)
@@ -85,7 +87,11 @@ pub fn type_info(ext: &str, is_dir: bool) -> (i32, Arc<str>) {
     let value = (icon, Arc::<str>::from(name));
     // Failed lookups are not cached so they can be retried.
     if icon >= 0 {
-        type_cache().lock().unwrap().insert(key, value.clone());
+        let mut cache = type_cache().lock().unwrap();
+        if cache.len() >= TYPE_CACHE_CAPACITY {
+            cache.clear();
+        }
+        cache.insert(key, value.clone());
     }
     value
 }

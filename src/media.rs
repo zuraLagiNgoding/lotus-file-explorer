@@ -16,6 +16,8 @@ use crate::win::icons::{self, RgbaImage};
 
 /// Maximum number of thumbnails kept in memory (~64 KB each at 128 px).
 const THUMB_CACHE_CAPACITY: usize = 200;
+/// Maximum number of decoded shell icons kept in memory.
+const ICON_CACHE_CAPACITY: usize = 512;
 /// Requested thumbnail edge length in physical pixels.
 pub const THUMB_SIZE: u32 = 128;
 
@@ -39,29 +41,60 @@ pub fn ensure_icons(indices: impl IntoIterator<Item = i32>) {
     };
     for index in missing {
         if let Some(image) = icons::icon_bitmap(index) {
-            icon_pixels().lock().unwrap().insert(index, Arc::new(image));
+            let mut cache = icon_pixels().lock().unwrap();
+            if cache.len() >= ICON_CACHE_CAPACITY {
+                cache.clear();
+            }
+            cache.insert(index, Arc::new(image));
         }
     }
 }
 
+struct IconImageCache {
+    map: HashMap<i32, Image>,
+    order: VecDeque<i32>,
+}
+
 thread_local! {
-    static ICON_IMAGES: RefCell<HashMap<i32, Image>> = RefCell::new(HashMap::new());
+    static ICON_IMAGES: RefCell<IconImageCache> = RefCell::new(IconImageCache {
+        map: HashMap::new(),
+        order: VecDeque::new(),
+    });
 }
 
 /// UI thread: Slint image for a system icon index (empty if not extracted yet).
+/// Removes the raw pixel buffer from `icon_pixels()` once converted so icon
+/// memory is not double-buffered.
 pub fn icon_image(index: i32) -> Image {
     if index < 0 {
         return Image::default();
     }
-    ICON_IMAGES.with(|images| {
-        if let Some(img) = images.borrow().get(&index) {
-            return img.clone();
+    ICON_IMAGES.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(img) = cache.map.get(&index).cloned() {
+            if cache.order.back() != Some(&index) {
+                if let Some(pos) = cache.order.iter().position(|&k| k == index) {
+                    cache.order.remove(pos);
+                }
+                cache.order.push_back(index);
+            }
+            return img;
         }
-        let Some(pixels) = icon_pixels().lock().unwrap().get(&index).cloned() else {
-            return Image::default();
+        let pixels = icon_pixels().lock().unwrap().remove(&index);
+        let img = match pixels {
+            Some(p) => to_image(&p),
+            None => match icons::icon_bitmap(index) {
+                Some(p) => to_image(&p),
+                None => return Image::default(),
+            },
         };
-        let img = to_image(&pixels);
-        images.borrow_mut().insert(index, img.clone());
+        cache.map.insert(index, img.clone());
+        cache.order.push_back(index);
+        while cache.order.len() > ICON_CACHE_CAPACITY {
+            if let Some(old) = cache.order.pop_front() {
+                cache.map.remove(&old);
+            }
+        }
         img
     })
 }

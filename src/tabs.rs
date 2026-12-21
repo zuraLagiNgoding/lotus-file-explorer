@@ -893,15 +893,35 @@ impl Tab {
         self.search_cancel.cancel();
         self.thumb_cancel.cancel();
         self.searching = false;
-        self.search_seen.clear();
+        if self.search_seen.capacity() > 512 {
+            self.search_seen = HashSet::new();
+        } else {
+            self.search_seen.clear();
+        }
         {
             let mut data = self.model.data.borrow_mut();
-            data.entries.clear();
+            if data.entries.capacity() > 512 {
+                data.entries = Vec::new();
+            } else {
+                data.entries.clear();
+            }
             data.base_count = 0;
-            data.view.clear();
-            data.thumbs.clear();
+            if data.view.capacity() > 512 {
+                data.view = Vec::new();
+            } else {
+                data.view.clear();
+            }
+            if data.thumbs.capacity() > 256 {
+                data.thumbs = HashMap::new();
+            } else {
+                data.thumbs.clear();
+            }
         }
-        self.row_of.clear();
+        if self.row_of.capacity() > 512 {
+            self.row_of = Vec::new();
+        } else {
+            self.row_of.clear();
+        }
         self.visible_range = (0, 64);
         self.anchor = None;
         self.focus = None;
@@ -992,7 +1012,11 @@ impl Tab {
             let mut data = self.model.data.borrow_mut();
             data.base_count = entries.len();
             data.entries = entries;
-            data.thumbs.clear();
+            if data.thumbs.capacity() > 256 {
+                data.thumbs = HashMap::new();
+            } else {
+                data.thumbs.clear();
+            }
             if let Some(target) = self.pending_select.as_ref() {
                 if let Some(entry) = data.entries.iter_mut().find(|e| e.path == *target) {
                     entry.selected = true;

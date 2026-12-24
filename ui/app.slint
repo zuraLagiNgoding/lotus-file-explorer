@@ -318,6 +318,8 @@ export component AppWindow inherits Window {
     public function focus-path-prompt(cursor-pos: int) { path-prompt.focus-input(cursor-pos); }
     public function focus-command-palette() { palette.focus-input(); }
     public function focus-settings() { settings.focus-modal(); }
+    public function start-address-edit() { address.start-edit(); }
+    public function focus-search() { search.focus(); }
     public function focus-batch-rename() { batch-rename.focus-modal(); }
     public function focus-storage-analyzer() { storage-analyzer.focus-modal(); }
     public function grid-columns() -> int {
@@ -1626,7 +1628,6 @@ export component AppWindow inherits Window {
         height: root.height;
         query <=> root.command-palette-query;
         items: root.command-palette-items;
-        shortcuts: root.shortcuts;
         selected: root.command-palette-selected;
         edited(t) => { root.command-palette-edited(t); }
         moved(delta) => { root.command-palette-moved(delta); }

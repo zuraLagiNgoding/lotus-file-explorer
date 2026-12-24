@@ -1,8 +1,8 @@
 ; Inno Setup 6 script for Lotus File Explorer
-; Build with: ISCC.exe /DMyAppVersion=0.2.0 installer\lotus.iss
+; Build with: ISCC.exe /DMyAppVersion=0.2.1 installer\lotus.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "0.2.1"
 #endif
 
 #define MyAppName "Lotus"

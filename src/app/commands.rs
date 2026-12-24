@@ -95,6 +95,22 @@ impl Controller {
                 }
             }
             "refresh" => self.refresh(),
+            "edit-address" => {
+                let weak = self.ui.clone();
+                defer(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_start_address_edit();
+                    }
+                });
+            }
+            "focus-search" => {
+                let weak = self.ui.clone();
+                defer(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_focus_search();
+                    }
+                });
+            }
             "open-path-prompt" => self.open_path_prompt(),
             "open-command-palette" => self.open_command_palette(),
             "open-settings" => self.open_settings(),

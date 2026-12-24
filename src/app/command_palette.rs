@@ -11,13 +11,20 @@ use super::{defer, Controller};
 
 impl Controller {
     pub(super) fn palette_availability(&self) -> Availability {
-        let selected = self.tab().selected_entries();
+        let tab = self.tab();
+        let selected = tab.selected_entries();
         Availability {
-            in_folder: self.tab().location.folder().is_some(),
+            in_folder: tab.location.folder().is_some(),
             has_selection: !selected.is_empty(),
             single_selection: selected.len() == 1,
             can_paste: win::clipboard::has_files() || self.clipboard.is_some(),
             has_drives: !self.drives.is_empty(),
+            can_back: tab.can_back(),
+            can_forward: tab.can_forward(),
+            can_up: tab.location.parent().is_some(),
+            multiple_tabs: self.tabs.len() > 1,
+            is_split: self.tabs[self.active].is_split(),
+            can_undo: !self.undo_stack.is_empty(),
         }
     }
 
@@ -31,6 +38,9 @@ impl Controller {
                 description: action.description.into(),
                 command: action.command.into(),
                 category: action.category.label().into(),
+                shortcut: crate::shortcuts::shortcut_label(action.command)
+                    .unwrap_or_default()
+                    .into(),
                 enabled: action.enabled,
                 reason: action.reason.into(),
             })

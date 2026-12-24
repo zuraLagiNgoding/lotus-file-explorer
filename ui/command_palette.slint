@@ -1,19 +1,18 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { PaletteItem, ShortcutInfo } from "types.slint";
+import { PaletteItem } from "types.slint";
 
 component PaletteList inherits Rectangle {
     in property <[PaletteItem]> items;
-    in property <[ShortcutInfo]> shortcuts;
     in property <int> selected: -1;
     callback row-clicked(index: int);
 
     changed selected => {
         if root.selected >= 0 {
-            if 2px + root.selected * 48px < -sv.viewport-y {
-                sv.viewport-y = -(2px + root.selected * 48px);
-            } else if 2px + (root.selected + 1) * 48px + 4px > -sv.viewport-y + sv.visible-height {
-                sv.viewport-y = -(2px + (root.selected + 1) * 48px + 4px - sv.visible-height);
+            if 2px + root.selected * 44px < -sv.viewport-y {
+                sv.viewport-y = -(2px + root.selected * 44px);
+            } else if 2px + (root.selected + 1) * 44px + 4px > -sv.viewport-y + sv.visible-height {
+                sv.viewport-y = -(2px + (root.selected + 1) * 44px + 4px - sv.visible-height);
             }
         }
     }
@@ -32,7 +31,7 @@ component PaletteList inherits Rectangle {
             padding: 2px;
 
             for item[i] in root.items: Rectangle {
-                height: 48px;
+                height: 44px;
                 border-radius: Theme.radius-small;
                 accessible-role: list-item;
                 accessible-label: item.title;
@@ -48,9 +47,9 @@ component PaletteList inherits Rectangle {
                 border-color: Theme.selected-border;
 
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 10px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
 
                     VerticalLayout {
                         alignment: center;
@@ -73,32 +72,36 @@ component PaletteList inherits Rectangle {
                         }
                     }
 
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 2px;
-                        for shortcut in root.shortcuts: Rectangle {
-                            visible: shortcut.command == item.command;
-                            height: 18px;
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+
+                        if item.shortcut != "": Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: 20px;
                             border-radius: 3px;
                             background: Theme.code-bg;
                             border-width: 1px;
                             border-color: Theme.field-border;
                             HorizontalLayout {
-                                padding-left: 5px;
-                                padding-right: 5px;
+                                padding-left: 6px;
+                                padding-right: 6px;
                                 Text {
-                                    text: shortcut.label;
+                                    text: item.shortcut;
                                     font-size: Theme.font-size-xs;
                                     color: Theme.text-secondary;
                                     vertical-alignment: center;
                                 }
                             }
                         }
+
                         Text {
+                            width: 68px;
                             text: item.category;
                             font-size: Theme.font-size-xs;
                             color: Theme.text-tertiary;
                             horizontal-alignment: right;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -116,7 +119,6 @@ component PaletteList inherits Rectangle {
 export component CommandPaletteModal inherits Rectangle {
     in-out property <string> query;
     in property <[PaletteItem]> items;
-    in property <[ShortcutInfo]> shortcuts;
     in property <int> selected: -1;
 
     callback edited(text: string);
@@ -154,8 +156,8 @@ export component CommandPaletteModal inherits Rectangle {
 
         card := Rectangle {
             x: (root.width - self.width) / 2;
-            y: max(48px, (root.height - self.height) * 0.18);
-            width: clamp(root.width - 120px, 460px, 640px);
+            y: max(48px, (root.height - self.height) * 0.16);
+            width: clamp(root.width - 120px, 500px, 680px);
             height: card-layout.preferred-height;
             border-radius: 6px;
             background: Theme.dialog-bg;
@@ -263,9 +265,8 @@ export component CommandPaletteModal inherits Rectangle {
                     }
                 }
                 if root.items.length > 0: PaletteList {
-                    height: min(384px, root.items.length * 48px + 4px);
+                    height: min(396px, root.items.length * 44px + 4px);
                     items: root.items;
-                    shortcuts: root.shortcuts;
                     selected: root.selected;
                     row-clicked(i) => { root.row-clicked(i); }
                 }

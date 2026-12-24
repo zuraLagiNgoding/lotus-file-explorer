@@ -5,7 +5,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-CE422B?style=flat-square)
 ![UI: Slint](https://img.shields.io/badge/UI-Slint%201.16-2379F4?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.2.0-4F5BD5?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.2.1-4F5BD5?style=flat-square)
 
 Lotus combines familiar Windows 10/11 File Explorer workflows with a clean,
 minimal productivity UI inspired by Notion and Linear. It ships as a native
@@ -16,7 +16,7 @@ Analyzer, and a single-instance CLI**—without modifying or hooking
 
 ## Download & Install
 
-Grab the latest Windows x64 installer (`Lotus-Setup-0.2.0.exe`) and SHA-256
+Grab the latest Windows x64 installer (`Lotus-Setup-0.2.1.exe`) and SHA-256
 checksum from **[GitHub Releases](https://github.com/zuraLagiNgoding/lotus-file-explorer/releases)**.
 
 - Per-user install by default (no administrator privileges required).

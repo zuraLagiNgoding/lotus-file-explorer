@@ -94,6 +94,11 @@ impl Controller {
             }
             "refresh" => self.refresh(),
             "open-path-prompt" => self.open_path_prompt(),
+            "open-command-palette" => self.open_command_palette(),
+            "open-settings" => self.open_settings(),
+            "analyze-drive" => {
+                self.show_message("Analyze Drive", "Storage Analyzer is not available yet.")
+            }
 
             "select-all" => {
                 self.tab_mut().select_all();
@@ -219,13 +224,19 @@ impl Controller {
                 } else {
                     ViewMode::Details
                 };
-                self.tab_mut().view_mode = mode;
-                self.config.default_view = mode;
-                self.config.save();
-                self.sync_location();
-                let pane = self.tabs[self.active].active_pane;
-                self.request_thumbnails(self.active, pane);
+                self.set_view(mode);
             }
+            "toggle-view" if in_folder => {
+                self.inline_rename_cancelled();
+                let mode = if self.tab().view_mode == ViewMode::Grid {
+                    ViewMode::Details
+                } else {
+                    ViewMode::Grid
+                };
+                self.set_view(mode);
+            }
+            "copy-path" if in_folder => self.copy_path(),
+            "open-terminal" if in_folder => self.open_terminal(),
             "sort-name" => self.sort_by(SortKey::Name, None),
             "sort-date" => self.sort_by(SortKey::Modified, None),
             "sort-type" => self.sort_by(SortKey::Type, None),
@@ -282,6 +293,48 @@ impl Controller {
             "window-close" => win::system::window_close(self.owner),
             _ => {}
         }
+    }
+
+    fn set_view(&mut self, mode: ViewMode) {
+        self.tab_mut().view_mode = mode;
+        self.config.default_view = mode;
+        self.config.save();
+        self.sync_location();
+        let pane = self.tabs[self.active].active_pane;
+        self.request_thumbnails(self.active, pane);
+    }
+
+    fn copy_path(&mut self) {
+        let paths = self.tab().selected_paths();
+        let text = if paths.is_empty() {
+            match self.tab().location.folder() {
+                Some(dir) => dir.to_string_lossy().into_owned(),
+                None => return,
+            }
+        } else {
+            paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("\r\n")
+        };
+        let owner = self.owner;
+        self.spawn_bg(move || {
+            if let Err(error) = win::clipboard::set_text(owner, &text) {
+                post(move |c| c.show_message("Can't copy path", &error));
+            }
+        });
+    }
+
+    fn open_terminal(&mut self) {
+        let Some(dir) = self.tab().location.folder().map(Path::to_path_buf) else {
+            return;
+        };
+        self.spawn_bg(move || {
+            if let Err(error) = shell::open_terminal(&dir) {
+                post(move |c| c.show_message("Can't open terminal", &error));
+            }
+        });
     }
 
     fn sort_by(&mut self, key: SortKey, ascending: Option<bool>) {

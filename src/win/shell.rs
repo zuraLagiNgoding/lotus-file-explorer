@@ -122,6 +122,42 @@ pub fn open(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Opens Windows Terminal in `dir`, falling back to Command Prompt.
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Err(format!(
+            "\"{}\" is not an accessible folder.",
+            dir.display()
+        ));
+    }
+    let dir_text = dir.to_string_lossy().replace('"', "");
+    if shell_execute("wt.exe", &format!("-d \"{dir_text}\"")) {
+        return Ok(());
+    }
+    if shell_execute("cmd.exe", &format!("/K cd /d \"{dir_text}\"")) {
+        return Ok(());
+    }
+    Err("Windows could not start a terminal for this folder.".into())
+}
+
+fn shell_execute(file: &str, args: &str) -> bool {
+    let file_w = wide(file);
+    let args_w = wide(args);
+    let verb_w = wide("open");
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb_w.as_ptr()),
+            PCWSTR(file_w.as_ptr()),
+            PCWSTR(args_w.as_ptr()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // ShellExecute returns a value > 32 on success.
+    result.0 as isize > 32
+}
+
 /// Shows the native Properties dialog for a single path. Must be called on
 /// the UI thread (an STA thread with a message loop).
 pub fn show_properties(owner: OwnerWindow, path: &Path) -> bool {

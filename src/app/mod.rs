@@ -6,6 +6,7 @@
 //! - [`file_ops`]: clipboard, drag-and-drop, create/rename/delete, dialogs.
 //! - [`sync`]: theme management and Rust → Slint UI state synchronization.
 
+mod command_palette;
 mod commands;
 mod file_ops;
 mod path_prompt;
@@ -168,6 +169,7 @@ pub struct Controller {
     pub(super) path_icons: HashMap<PathBuf, i32>,
 
     pub(super) dialog: Option<PendingDialog>,
+    pub(super) command_palette: crate::command_palette::CommandPaletteState,
     pub(super) path_prompt: crate::path_prompt::PathPromptState,
     pub(super) path_prompt_debounce: slint::Timer,
     pub(super) rename_target: Option<PathBuf>,
@@ -237,6 +239,7 @@ impl Controller {
             recent_items: Vec::new(),
             path_icons: HashMap::new(),
             dialog: None,
+            command_palette: crate::command_palette::CommandPaletteState::new(),
             path_prompt: crate::path_prompt::PathPromptState::new(),
             path_prompt_debounce: slint::Timer::default(),
             rename_target: None,
@@ -1915,6 +1918,34 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_path_prompt_candidate_clicked(|index| {
         with(|c| c.path_prompt_candidate_clicked(index as usize))
     });
+    ui.on_command_palette_edited(|text: SharedString| {
+        with(|c| c.command_palette_edited(&text))
+    });
+    ui.on_command_palette_moved(|delta| with(|c| c.command_palette_move(delta)));
+    ui.on_command_palette_submitted(|| with(|c| c.command_palette_submitted()));
+    ui.on_command_palette_closed(|| with(|c| c.close_command_palette()));
+    ui.on_command_palette_row_clicked(|index| {
+        with(|c| c.command_palette_row_clicked(index.max(0) as usize))
+    });
+    ui.on_settings_theme_cycle(|| {
+        with(|c| {
+            c.command("theme-cycle");
+            c.sync_settings();
+        })
+    });
+    ui.on_settings_toggle_hidden(|| {
+        with(|c| {
+            c.command("toggle-hidden");
+            c.sync_settings();
+        })
+    });
+    ui.on_settings_toggle_preview(|| {
+        with(|c| {
+            c.command("toggle-preview");
+            c.sync_settings();
+        })
+    });
+    ui.on_settings_closed(|| with(|c| c.close_settings()));
 }
 
 /// Gives the controller the native window handle once the window exists.

@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod command_palette;
 mod config;
 mod format;
 mod fs_scan;

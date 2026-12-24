@@ -1,0 +1,161 @@
+import { Theme, Icons } from "theme.slint";
+import { CommandButton } from "widgets.slint";
+
+component SettingsRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+
+    spacing: 12px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 1px;
+        alignment: center;
+        Text {
+            text: root.title;
+            font-size: Theme.font-size;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: root.description;
+            font-size: Theme.font-size-xs;
+            color: Theme.text-tertiary;
+            overflow: elide;
+        }
+    }
+    @children
+}
+
+// Lightweight settings overlay opened from the Command Palette.
+export component SettingsModal inherits Rectangle {
+    in property <int> theme-mode: 0;
+    in property <bool> show-hidden: false;
+    in property <bool> show-preview: true;
+
+    callback theme-cycle();
+    callback toggle-hidden();
+    callback toggle-preview();
+    callback closed();
+
+    public function focus-modal() {
+        scope.focus();
+    }
+
+    background: Theme.scrim;
+
+    scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.closed();
+                return accept;
+            }
+            reject
+        }
+
+        TouchArea {
+            clicked => { root.closed(); }
+        }
+
+        card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: max(64px, (root.height - self.height) * 0.25);
+            width: clamp(root.width - 120px, 360px, 440px);
+            height: layout.preferred-height;
+            border-radius: 6px;
+            background: Theme.dialog-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000038;
+            drop-shadow-offset-y: 8px;
+
+            TouchArea { }
+
+            layout := VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Settings";
+                        font-size: Theme.font-size-title;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Image {
+                        source: Icons.x;
+                        width: 15px;
+                        height: 15px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: close-touch.has-hover ? Theme.text : Theme.text-tertiary;
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                SettingsRow {
+                    title: "Theme";
+                    description: "Follow Windows, or force Light or Dark.";
+                    CommandButton {
+                        icon: root.theme-mode == 0
+                            ? Icons.sun-moon
+                            : root.theme-mode == 1
+                                ? Icons.sun
+                                : Icons.moon;
+                        text: root.theme-mode == 0
+                            ? "System"
+                            : root.theme-mode == 1
+                                ? "Light"
+                                : "Dark";
+                        trailing-chevron: true;
+                        clicked => { root.theme-cycle(); }
+                    }
+                }
+
+                SettingsRow {
+                    title: "Hidden files";
+                    description: "Show hidden files and folders in listings.";
+                    CommandButton {
+                        icon: root.show-hidden ? Icons.eye : Icons.eye-off;
+                        text: root.show-hidden ? "On" : "Off";
+                        checked: root.show-hidden;
+                        clicked => { root.toggle-hidden(); }
+                    }
+                }
+
+                SettingsRow {
+                    title: "Inspector";
+                    description: "Show the right preview and metadata panel.";
+                    CommandButton {
+                        icon: Icons.info;
+                        text: root.show-preview ? "On" : "Off";
+                        checked: root.show-preview;
+                        clicked => { root.toggle-preview(); }
+                    }
+                }
+            }
+        }
+
+        // Close button sits over the card's top-right corner.
+        close-touch := TouchArea {
+            x: card.x + card.width - 34px;
+            y: card.y + 10px;
+            width: 24px;
+            height: 24px;
+            clicked => { root.closed(); }
+        }
+    }
+}

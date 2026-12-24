@@ -3,12 +3,14 @@
 // always-visible right preview panel, and menus.
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme, Icons, MenuIcons } from "theme.slint";
-import { FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaneState, PaneRect, DividerRect } from "types.slint";
+import { FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaletteItem, PaneState, PaneRect, DividerRect } from "types.slint";
 import { IconButton, WindowControlButton, CommandButton, VerticalDivider, SidebarSection, SidebarItem, TabButton, TextField } from "widgets.slint";
 import { DetailsView, GridView, HomeView, PaneView, PreviewPanel, InspectorModal, AddressBar, Dialog } from "views.slint";
 import { PathPromptModal } from "path_prompt.slint";
+import { CommandPaletteModal } from "command_palette.slint";
+import { SettingsModal } from "settings.slint";
 
-export { Theme, FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaneState, PaneRect, DividerRect }
+export { Theme, FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaletteItem, PaneState, PaneRect, DividerRect }
 
 export component AppWindow inherits Window {
     in property <string> window-title: "Lotus";
@@ -137,6 +139,15 @@ export component AppWindow inherits Window {
     in property <bool> path-prompt-no-matches: false;
     in property <string> path-prompt-error;
 
+    // Command Palette overlay (Ctrl+Shift+P)
+    in property <bool> command-palette-open: false;
+    in-out property <string> command-palette-query;
+    in property <[PaletteItem]> command-palette-items;
+    in property <int> command-palette-selected: -1;
+
+    // Settings overlay (opened from the Command Palette)
+    in property <bool> settings-open: false;
+
     // ---- Callbacks into Rust ----------------------------------------------
     callback command(name: string);
     callback navigate(key: string);
@@ -185,6 +196,19 @@ export component AppWindow inherits Window {
     callback path-prompt-closed();
     callback path-prompt-candidate-clicked(index: int);
 
+    // Command Palette overlay callbacks
+    callback command-palette-edited(text: string);
+    callback command-palette-moved(delta: int);
+    callback command-palette-submitted();
+    callback command-palette-closed();
+    callback command-palette-row-clicked(index: int);
+
+    // Settings overlay callbacks
+    callback settings-theme-cycle();
+    callback settings-toggle-hidden();
+    callback settings-toggle-preview();
+    callback settings-closed();
+
     // ---- Functions called from Rust ---------------------------------------
     public function reset-scroll() {
         if root.active-pane == 3 && root.pane-count > 3 { pane3.reset-scroll(); }
@@ -208,6 +232,8 @@ export component AppWindow inherits Window {
     public function focus-main() { keys.focus(); }
     public function focus-inspector-modal() { inspector-modal.focus-modal(); }
     public function focus-path-prompt(cursor-pos: int) { path-prompt.focus-input(cursor-pos); }
+    public function focus-command-palette() { palette.focus-input(); }
+    public function focus-settings() { settings.focus-modal(); }
     public function grid-columns() -> int {
         if root.active-pane == 3 && root.pane-count > 3 { return pane3.grid-columns(); }
         if root.active-pane == 2 && root.pane-count > 2 { return pane2.grid-columns(); }
@@ -342,7 +368,11 @@ export component AppWindow inherits Window {
             }
             if e.modifiers.control && !e.modifiers.alt {
                 if e.text == " " {
-                    if root.dialog-kind == 0 && !root.inspector-expanded {
+                    if root.dialog-kind == 0
+                        && !root.inspector-expanded
+                        && !root.command-palette-open
+                        && !root.settings-open
+                    {
                         root.command("open-path-prompt");
                     }
                     return accept;
@@ -355,6 +385,18 @@ export component AppWindow inherits Window {
                 if e.text == "l" || e.text == "L" { address.start-edit(); return accept; }
                 if e.text == "f" || e.text == "F" || e.text == "e" || e.text == "E" { search.focus(); return accept; }
                 if search.has-focus || address.editing { return reject; }
+                if e.modifiers.shift && (e.text == "p" || e.text == "P") {
+                    if root.rename-row < 0
+                        && root.dialog-kind == 0
+                        && !root.inspector-expanded
+                        && !root.path-prompt-open
+                        && !root.command-palette-open
+                        && !root.settings-open
+                    {
+                        root.command("open-command-palette");
+                    }
+                    return accept;
+                }
                 if e.text == "a" || e.text == "A" { root.command("select-all"); return accept; }
                 if e.text == "c" || e.text == "C" { root.command("copy"); return accept; }
                 if e.text == "x" || e.text == "X" { root.command("cut"); return accept; }
@@ -1462,6 +1504,39 @@ export component AppWindow inherits Window {
         submitted => { root.path-prompt-submitted(); }
         closed => { root.path-prompt-closed(); }
         candidate-clicked(i) => { root.path-prompt-candidate-clicked(i); }
+    }
+
+    // ---------------- Command Palette ----------------
+    palette := CommandPaletteModal {
+        visible: root.command-palette-open;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        query <=> root.command-palette-query;
+        items: root.command-palette-items;
+        selected: root.command-palette-selected;
+        edited(t) => { root.command-palette-edited(t); }
+        moved(delta) => { root.command-palette-moved(delta); }
+        submitted => { root.command-palette-submitted(); }
+        closed => { root.command-palette-closed(); }
+        row-clicked(i) => { root.command-palette-row-clicked(i); }
+    }
+
+    // ---------------- Settings ----------------
+    settings := SettingsModal {
+        visible: root.settings-open;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        theme-mode: root.theme-mode;
+        show-hidden: root.show-hidden;
+        show-preview: root.show-preview;
+        theme-cycle => { root.settings-theme-cycle(); }
+        toggle-hidden => { root.settings-toggle-hidden(); }
+        toggle-preview => { root.settings-toggle-preview(); }
+        closed => { root.settings-closed(); }
     }
 
     // ---------------- Dialog ----------------

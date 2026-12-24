@@ -19,7 +19,11 @@ const AUTO_COMPLETE_DEBOUNCE_MS: u64 = 120;
 
 impl Controller {
     pub(super) fn open_path_prompt(&mut self) {
-        if self.dialog.is_some() || self.ui().get_inspector_expanded() {
+        if self.dialog.is_some()
+            || self.ui().get_inspector_expanded()
+            || self.command_palette.open
+            || self.ui().get_settings_open()
+        {
             return;
         }
         if self.path_prompt.open {

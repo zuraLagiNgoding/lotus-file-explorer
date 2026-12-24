@@ -19,7 +19,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
 };
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE};
+use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
 use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
 
 use super::{path_from_wide, wide, OwnerWindow};
@@ -138,6 +138,34 @@ pub fn set_files(owner: OwnerWindow, paths: &[PathBuf], cut: bool) -> Result<(),
     Ok(())
 }
 
+/// Writes plain Unicode `text` to the system clipboard (`CF_UNICODETEXT`).
+pub fn set_text(owner: OwnerWindow, text: &str) -> Result<(), String> {
+    let mut wide_text: Vec<u16> = text.encode_utf16().collect();
+    wide_text.push(0); // null terminator
+    let bytes = wide_text.len() * std::mem::size_of::<u16>();
+
+    let _guard = ClipboardGuard::open(owner)?;
+    unsafe {
+        EmptyClipboard().map_err(|e| format!("Could not clear the clipboard: {}", e.message()))?;
+
+        let hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes)
+            .map_err(|e| format!("Out of memory for clipboard: {}", e.message()))?;
+        let ptr = GlobalLock(hmem);
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(hmem));
+            return Err("Could not lock clipboard memory.".into());
+        }
+        std::ptr::copy_nonoverlapping(wide_text.as_ptr() as *const u8, ptr as *mut u8, bytes);
+        let _ = GlobalUnlock(hmem);
+
+        if let Err(e) = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0))) {
+            let _ = GlobalFree(Some(hmem));
+            return Err(format!("Could not set clipboard text: {}", e.message()));
+        }
+    }
+    Ok(())
+}
+
 /// Reads the file list (`CF_HDROP`) and `Preferred DropEffect` from the system clipboard.
 pub fn get_files(owner: OwnerWindow) -> Option<ClipboardFiles> {
     if !has_files() {
@@ -206,9 +234,21 @@ pub fn clear(owner: OwnerWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    // The Windows clipboard is shared process-wide; serialize the tests that
+    // open and close it so parallel threads cannot invalidate each other.
+    static CLIPBOARD_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn clipboard_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     #[test]
     fn clipboard_copy_and_cut_roundtrip() {
+        let _serial = clipboard_test_guard();
         let owner = OwnerWindow::default();
         let paths = vec![
             PathBuf::from(r"C:\Temp\lotus_clip_a.txt"),
@@ -226,6 +266,30 @@ mod tests {
         assert_eq!(got_cut.paths, paths);
         assert!(got_cut.cut);
 
+        clear(owner);
+    }
+
+    #[test]
+    fn clipboard_text_roundtrip() {
+        let _serial = clipboard_test_guard();
+        let owner = OwnerWindow::default();
+        set_text(owner, "Lotus clipboard text").unwrap();
+        let _guard = ClipboardGuard::open(owner).unwrap();
+        let handle = unsafe { GetClipboardData(CF_UNICODETEXT.0 as u32) }.unwrap();
+        let hglobal = HGLOBAL(handle.0);
+        let ptr = unsafe { GlobalLock(hglobal) } as *const u16;
+        assert!(!ptr.is_null());
+        let mut len = 0usize;
+        while unsafe { *ptr.add(len) } != 0 {
+            len += 1;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+        let text = String::from_utf16(slice).unwrap();
+        unsafe {
+            let _ = GlobalUnlock(hglobal);
+        }
+        assert_eq!(text, "Lotus clipboard text");
+        drop(_guard);
         clear(owner);
     }
 }

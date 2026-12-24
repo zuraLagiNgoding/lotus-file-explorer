@@ -30,6 +30,11 @@ Inspector/Preview panel, split panes, and cohesive Light and Dark themes.
 - **Go to Path prompt** (`Ctrl+Space`): terminal-style path entry with debounced
   fuzzy matching, live suggestions, persisted path history, ghost inline
   completion, relative paths, and `Tab` / `Shift+Tab` completion
+- **Command Palette** (`Ctrl+Shift+P`): searchable launcher for file, view,
+  tool, and settings commands with categories, shortcut hints, dynamic
+  unavailable reasons, and keyboard-only Up/Down/Enter navigation
+- **Settings overlay**: toggle theme, hidden files, and the Inspector/Preview
+  panel from Open Settings in the Command Palette
 - **Command-line launcher (`lotus`)**: open a folder or select a file in an
   existing Lotus window from a terminal, or open a path in a new window
 
@@ -132,6 +137,7 @@ Settings, session tabs, and Path Prompt history are stored in
 | Keys | Action |
 | --- | --- |
 | `Ctrl+Space` | Open / close the Go to Path prompt |
+| `Ctrl+Shift+P` | Open / close the Command Palette |
 | `Ctrl+T`, `Ctrl+N` | New tab |
 | `Ctrl+W` | Close tab (closes Lotus on the last tab) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
@@ -160,6 +166,11 @@ Settings, session tabs, and Path Prompt history are stored in
 Inside the Go to Path prompt: `Up` / `Down` select a suggestion, `Tab` /
 `Shift+Tab` complete or cycle, `Right` accepts ghost completion,
 `Ctrl+Backspace` deletes a path segment, `Enter` opens, and `Esc` closes.
+
+Inside the Command Palette: type to filter actions; `Up` / `Down` select,
+`Enter` runs, `Esc` closes, and `Ctrl+Shift+P` toggles the palette. Disabled
+actions show why they are unavailable (for example, select a file first, or the
+folder is not open).
 
 ## Documentation
 

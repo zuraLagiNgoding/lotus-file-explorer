@@ -28,7 +28,7 @@ impl Controller {
             .map(|action| PaletteItem {
                 title: action.title.into(),
                 description: action.description.into(),
-                shortcut: action.shortcut.into(),
+                command: action.command.into(),
                 category: action.category.label().into(),
                 enabled: action.enabled,
                 reason: action.reason.into(),

@@ -31,6 +31,9 @@ are the source of truth, not earlier conversation history.
   `ui/theme.slint`) or native Shell icons (`src/win/icons.rs`).
 - **Follow the Windows 11 Explorer look.** Use `Theme` tokens and existing
   widgets. Don't invent a new design system, add gradients or flashy animations.
+- **Shortcuts live in `src/shortcuts.rs`.** Keep the `keys` `FocusScope` in
+  `ui/app.slint` in sync with the registry. Menus and the Command Palette use
+  registry labels; don't hardcode shortcut text elsewhere. Conflicts fail tests.
 - **Filesystem safety**: never overwrite silently, never delete without
   confirmation, never delete unexpected paths. Use `IFileOperation`
   (`win::shell::run_file_operation`) for copy/move/delete and

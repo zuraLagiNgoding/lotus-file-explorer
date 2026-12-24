@@ -11,6 +11,7 @@ mod location;
 mod media;
 mod path_prompt;
 mod preview;
+mod shortcuts;
 mod tabs;
 mod win;
 

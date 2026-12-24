@@ -1,9 +1,10 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons } from "theme.slint";
-import { PaletteItem } from "types.slint";
+import { PaletteItem, ShortcutInfo } from "types.slint";
 
 component PaletteList inherits Rectangle {
     in property <[PaletteItem]> items;
+    in property <[ShortcutInfo]> shortcuts;
     in property <int> selected: -1;
     callback row-clicked(index: int);
 
@@ -75,7 +76,8 @@ component PaletteList inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         spacing: 2px;
-                        if item.shortcut != "": Rectangle {
+                        for shortcut in root.shortcuts: Rectangle {
+                            visible: shortcut.command == item.command;
                             height: 18px;
                             border-radius: 3px;
                             background: Theme.code-bg;
@@ -85,7 +87,7 @@ component PaletteList inherits Rectangle {
                                 padding-left: 5px;
                                 padding-right: 5px;
                                 Text {
-                                    text: item.shortcut;
+                                    text: shortcut.label;
                                     font-size: Theme.font-size-xs;
                                     color: Theme.text-secondary;
                                     vertical-alignment: center;
@@ -114,6 +116,7 @@ component PaletteList inherits Rectangle {
 export component CommandPaletteModal inherits Rectangle {
     in-out property <string> query;
     in property <[PaletteItem]> items;
+    in property <[ShortcutInfo]> shortcuts;
     in property <int> selected: -1;
 
     callback edited(text: string);
@@ -262,6 +265,7 @@ export component CommandPaletteModal inherits Rectangle {
                 if root.items.length > 0: PaletteList {
                     height: min(384px, root.items.length * 48px + 4px);
                     items: root.items;
+                    shortcuts: root.shortcuts;
                     selected: root.selected;
                     row-clicked(i) => { root.row-clicked(i); }
                 }

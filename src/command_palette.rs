@@ -40,7 +40,6 @@ pub struct Action {
     pub command: &'static str,
     pub title: &'static str,
     pub description: &'static str,
-    pub shortcut: &'static str,
     pub category: Category,
     /// Extra search keywords (not displayed).
     pub keywords: &'static str,
@@ -51,7 +50,6 @@ pub const ACTIONS: &[Action] = &[
         command: "refresh",
         title: "Refresh",
         description: "Reload the current folder.",
-        shortcut: "F5",
         category: Category::Navigation,
         keywords: "reload update",
     },
@@ -59,7 +57,6 @@ pub const ACTIONS: &[Action] = &[
         command: "new-folder",
         title: "New Folder",
         description: "Create a folder in the current location.",
-        shortcut: "Ctrl+Shift+N",
         category: Category::Files,
         keywords: "directory create",
     },
@@ -67,7 +64,6 @@ pub const ACTIONS: &[Action] = &[
         command: "new-file",
         title: "New File",
         description: "Create a text document in the current location.",
-        shortcut: "",
         category: Category::Files,
         keywords: "document text create",
     },
@@ -75,7 +71,6 @@ pub const ACTIONS: &[Action] = &[
         command: "rename",
         title: "Rename",
         description: "Rename the selected item.",
-        shortcut: "F2",
         category: Category::Files,
         keywords: "name edit",
     },
@@ -83,7 +78,6 @@ pub const ACTIONS: &[Action] = &[
         command: "copy",
         title: "Copy",
         description: "Copy the selected items to the clipboard.",
-        shortcut: "Ctrl+C",
         category: Category::Files,
         keywords: "clipboard duplicate",
     },
@@ -91,7 +85,6 @@ pub const ACTIONS: &[Action] = &[
         command: "cut",
         title: "Cut",
         description: "Move the selected items on paste.",
-        shortcut: "Ctrl+X",
         category: Category::Files,
         keywords: "clipboard move",
     },
@@ -99,7 +92,6 @@ pub const ACTIONS: &[Action] = &[
         command: "paste",
         title: "Paste",
         description: "Paste the clipboard contents into the current folder.",
-        shortcut: "Ctrl+V",
         category: Category::Files,
         keywords: "clipboard insert",
     },
@@ -107,7 +99,6 @@ pub const ACTIONS: &[Action] = &[
         command: "delete",
         title: "Delete",
         description: "Move the selected items to the Recycle Bin.",
-        shortcut: "Delete",
         category: Category::Files,
         keywords: "remove recycle bin trash",
     },
@@ -115,7 +106,6 @@ pub const ACTIONS: &[Action] = &[
         command: "copy-path",
         title: "Copy Path",
         description: "Copy the selected item paths, or the current folder path.",
-        shortcut: "",
         category: Category::Files,
         keywords: "path clipboard location",
     },
@@ -123,7 +113,6 @@ pub const ACTIONS: &[Action] = &[
         command: "toggle-view",
         title: "Change View",
         description: "Switch between Details and Grid view.",
-        shortcut: "",
         category: Category::View,
         keywords: "details grid layout",
     },
@@ -131,7 +120,6 @@ pub const ACTIONS: &[Action] = &[
         command: "toggle-hidden",
         title: "Toggle Hidden Files",
         description: "Show or hide hidden files and folders.",
-        shortcut: "",
         category: Category::View,
         keywords: "dotfiles visibility",
     },
@@ -139,7 +127,6 @@ pub const ACTIONS: &[Action] = &[
         command: "open-terminal",
         title: "Open in Terminal",
         description: "Open a terminal in the current folder.",
-        shortcut: "",
         category: Category::Tools,
         keywords: "command prompt powershell shell console",
     },
@@ -147,7 +134,6 @@ pub const ACTIONS: &[Action] = &[
         command: "analyze-drive",
         title: "Analyze Drive",
         description: "Visualize disk usage for the current drive.",
-        shortcut: "",
         category: Category::Tools,
         keywords: "storage disk usage space treemap",
     },
@@ -155,7 +141,6 @@ pub const ACTIONS: &[Action] = &[
         command: "open-settings",
         title: "Open Settings",
         description: "Open Lotus settings.",
-        shortcut: "",
         category: Category::Settings,
         keywords: "preferences options configuration",
     },
@@ -226,7 +211,6 @@ pub struct FilteredAction {
     pub command: &'static str,
     pub title: &'static str,
     pub description: &'static str,
-    pub shortcut: &'static str,
     pub category: Category,
     pub enabled: bool,
     pub reason: &'static str,
@@ -312,7 +296,6 @@ pub fn filtered_actions(query: &str, availability: &Availability) -> Vec<Filtere
                 command: action.command,
                 title: action.title,
                 description: action.description,
-                shortcut: action.shortcut,
                 category: action.category,
                 enabled: reason.is_none(),
                 reason: reason.unwrap_or(""),
@@ -392,9 +375,8 @@ mod tests {
     }
 
     #[test]
-    fn registry_commands_and_shortcuts_are_unique() {
+    fn registry_commands_are_unique() {
         let mut commands = std::collections::HashSet::new();
-        let mut shortcuts = std::collections::HashSet::new();
         for action in ACTIONS {
             assert!(
                 commands.insert(action.command),
@@ -403,15 +385,17 @@ mod tests {
             );
             assert!(!action.title.is_empty());
             assert!(!action.description.is_empty());
-            if !action.shortcut.is_empty() {
-                assert!(
-                    shortcuts.insert(action.shortcut),
-                    "duplicate shortcut {}",
-                    action.shortcut
-                );
-            }
+            assert!(!action.keywords.is_empty());
         }
-        assert!(ACTIONS.iter().all(|a| !a.keywords.is_empty()));
+    }
+
+    #[test]
+    fn palette_actions_reference_dispatchable_commands() {
+        let avail = enabled_all();
+        let items = filtered_actions("", &avail);
+        for action in ACTIONS {
+            assert!(items.iter().any(|item| item.command == action.command));
+        }
     }
 
     #[test]

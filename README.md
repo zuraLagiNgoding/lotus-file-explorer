@@ -163,6 +163,11 @@ Settings, session tabs, and Path Prompt history are stored in
 | `Alt+Enter` | Properties (single or multi-selection) |
 | `Shift+F10` / `Menu` | Native Windows Shell context menu |
 
+Shortcut labels in menus and the Command Palette come from one registry
+(`src/shortcuts.rs`). Conflicting bindings are rejected by tests, and focused
+text fields, rename inputs, search/address inputs, and dialogs retain their
+normal key behavior.
+
 Inside the Go to Path prompt: `Up` / `Down` select a suggestion, `Tab` /
 `Shift+Tab` complete or cycle, `Right` accepts ghost completion,
 `Ctrl+Backspace` deletes a path segment, `Enter` opens, and `Esc` closes.

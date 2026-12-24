@@ -81,8 +81,13 @@ export struct PreviewMeta {
 export struct PaletteItem {
     title: string,
     description: string,
-    shortcut: string,
+    command: string,
     category: string,
     enabled: bool,
     reason: string,
+}
+
+export struct ShortcutInfo {
+    command: string,
+    label: string,
 }

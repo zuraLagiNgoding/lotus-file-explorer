@@ -32,7 +32,7 @@ use crate::win::drag_drop::TabIpcMsg;
 use crate::win::icons::RgbaImage;
 use crate::win::shell::{self, DriveInfo};
 use crate::win::{self, ComGuard, OwnerWindow};
-use crate::{AppWindow, PaneRect, TabItem};
+use crate::{AppWindow, PaneRect, ShortcutInfo, TabItem};
 use lotus::cli_target::OpenTarget;
 use lotus::ipc::CliIpcMsg;
 
@@ -255,7 +255,34 @@ impl Controller {
             undo_stack: Vec::new(),
             tabs_model: Rc::new(VecModel::default()),
         };
+        debug_assert!(
+            crate::shortcuts::validate(crate::shortcuts::SHORTCUTS).is_ok(),
+            "shortcut registry contains conflicting bindings"
+        );
         ui.set_tabs(ModelRc::from(ctrl.tabs_model.clone()));
+        let shortcuts: Vec<ShortcutInfo> = crate::shortcuts::grouped_shortcuts()
+            .into_iter()
+            .map(|(command, label)| ShortcutInfo {
+                command: command.into(),
+                label: label.into(),
+            })
+            .collect();
+        ui.set_shortcuts(ModelRc::new(VecModel::from(shortcuts)));
+        ui.set_shortcut_new_folder(
+            crate::shortcuts::shortcut_label("new-folder")
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_shortcut_split_vertical(
+            crate::shortcuts::shortcut_label("split-vertical")
+                .unwrap_or_default()
+                .into(),
+        );
+        ui.set_shortcut_split_horizontal(
+            crate::shortcuts::shortcut_label("split-horizontal")
+                .unwrap_or_default()
+                .into(),
+        );
         ui.set_col_date_width(ctrl.config.col_date_width);
         ui.set_col_type_width(ctrl.config.col_type_width);
         ui.set_col_size_width(ctrl.config.col_size_width);

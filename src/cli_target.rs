@@ -288,8 +288,11 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&file, b"hello").unwrap();
 
+        let want_folder = canonical_or_normalized(&folder);
+        let want_file = canonical_or_normalized(&file);
+
         match verify_target_path(&folder).unwrap() {
-            OpenTarget::Directory(path) => assert_eq!(path, folder),
+            OpenTarget::Directory(path) => assert_eq!(path, want_folder),
             other => panic!("unexpected target: {other:?}"),
         }
         match verify_target_path(&file).unwrap() {
@@ -297,8 +300,8 @@ mod tests {
                 parent,
                 file: found,
             } => {
-                assert_eq!(parent, folder);
-                assert_eq!(found, file);
+                assert_eq!(parent, want_folder);
+                assert_eq!(found, want_file);
             }
             other => panic!("unexpected target: {other:?}"),
         }

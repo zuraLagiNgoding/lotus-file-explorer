@@ -75,6 +75,13 @@ pub const ACTIONS: &[Action] = &[
         keywords: "name edit",
     },
     Action {
+        command: "batch-rename",
+        title: "Batch Rename",
+        description: "Rename selected items with live preview.",
+        category: Category::Files,
+        keywords: "bulk multi rename pattern prefix suffix number case",
+    },
+    Action {
         command: "copy",
         title: "Copy",
         description: "Copy the selected items to the clipboard.",
@@ -153,6 +160,7 @@ pub struct Availability {
     pub has_selection: bool,
     pub single_selection: bool,
     pub can_paste: bool,
+    pub has_drives: bool,
 }
 
 /// Returns why `action` cannot run in `availability`, or `None` when enabled.
@@ -169,7 +177,7 @@ pub fn unavailable_reason(action: &Action, availability: &Availability) -> Optio
                 None
             }
         }
-        "copy" | "cut" => {
+        "copy" | "cut" | "batch-rename" => {
             if !availability.in_folder {
                 Some("Open a folder first.")
             } else if !availability.has_selection {
@@ -200,7 +208,8 @@ pub fn unavailable_reason(action: &Action, availability: &Availability) -> Optio
             (!availability.in_folder).then_some("Open a folder first.")
         }
         "toggle-view" => (!availability.in_folder).then_some("Open a folder first."),
-        "analyze-drive" => Some("Storage Analyzer is not available yet."),
+        "analyze-drive" => (!availability.in_folder && !availability.has_drives)
+            .then_some("No drives available to analyze."),
         _ => None,
     }
 }
@@ -371,6 +380,7 @@ mod tests {
             has_selection: true,
             single_selection: true,
             can_paste: true,
+            has_drives: true,
         }
     }
 
@@ -439,6 +449,8 @@ mod tests {
         };
         assert!(!by_command("new-folder").enabled);
         assert_eq!(by_command("new-folder").reason, "Open a folder first.");
+        assert!(!by_command("batch-rename").enabled);
+        assert_eq!(by_command("batch-rename").reason, "Open a folder first.");
         let in_folder_only = Availability {
             in_folder: true,
             ..Availability::default()
@@ -450,11 +462,22 @@ mod tests {
             .expect("paste present");
         assert!(!paste.enabled);
         assert_eq!(paste.reason, "The clipboard has no files to paste.");
+        let batch_only = filtered_actions("batch rename", &in_folder_only);
+        let batch = batch_only
+            .iter()
+            .find(|a| a.command == "batch-rename")
+            .expect("batch-rename present");
+        assert!(!batch.enabled);
+        assert_eq!(batch.reason, "Select one or more items first.");
         assert!(!by_command("analyze-drive").enabled);
         assert!(!by_command("analyze-drive").reason.is_empty());
         assert!(by_command("refresh").enabled);
         assert!(by_command("open-settings").enabled);
-        assert!(by_command("analyze-drive").reason.contains("not available"));
+        assert!(!by_command("analyze-drive").enabled);
+        assert_eq!(
+            by_command("analyze-drive").reason,
+            "No drives available to analyze."
+        );
     }
 
     #[test]

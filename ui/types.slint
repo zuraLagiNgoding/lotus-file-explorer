@@ -18,6 +18,8 @@ export struct FileItem {
     // Drives only: used fraction (0..1) and "X free of Y".
     usage: float,
     detail: string,
+    // Git status: 0 none, 1 M, 2 A, 3 D, 4 R, 5 U, 6 !
+    git-status: int,
 }
 
 export struct TabItem {
@@ -90,4 +92,42 @@ export struct PaletteItem {
 export struct ShortcutInfo {
     command: string,
     label: string,
+}
+
+export struct BatchRenameRow {
+    old-stem: string,
+    old-ext: string,
+    new-stem: string,
+    new-ext: string,
+    is-dir: bool,
+    // 0 unchanged, 1 changed/ready, 2 invalid/conflict, 3 renamed, 4 failed
+    status-kind: int,
+    status-text: string,
+}
+
+export struct AnalyzerDrive {
+    label: string,
+    path: string,
+}
+
+export struct StorageRow {
+    node-id: int,
+    name: string,
+    is-dir: bool,
+    size-text: string,
+    percent: float,
+    percent-text: string,
+    items-text: string,
+}
+
+export struct TreemapTile {
+    node-id: int,
+    name: string,
+    size-text: string,
+    is-dir: bool,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    color-idx: int,
 }

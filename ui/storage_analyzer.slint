@@ -1,0 +1,522 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { AnalyzerDrive, StorageRow, TreemapTile } from "types.slint";
+import { CommandButton, UsageBar } from "widgets.slint";
+
+component ChipButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 26px;
+    border-radius: Theme.radius-small;
+    background: !enabled
+        ? transparent
+        : active
+            ? Theme.selected
+            : touch.has-hover
+                ? Theme.hover
+                : Theme.field-bg;
+    border-width: 1px;
+    border-color: active ? Theme.selected-border : Theme.field-border;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-size: Theme.font-size-xs;
+            font-weight: active ? 600 : 400;
+            color: !enabled
+                ? Theme.icon-disabled
+                : active
+                    ? Theme.accent
+                    : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// WizTree-inspired read-only disk usage explorer with hierarchical size list
+// and squarified treemap visualization.
+export component StorageAnalyzerModal inherits Rectangle {
+    in property <bool> scanning: false;
+    in property <string> current-drive;
+    in property <[AnalyzerDrive]> drives;
+    in property <string> current-path;
+    in property <bool> can-up: false;
+    in property <bool> has-selection: false;
+    in property <string> total-size-text;
+    in property <string> files-text;
+    in property <string> dirs-text;
+    in property <string> duration-text;
+    in property <string> status-text;
+    in property <bool> status-warn: false;
+    in property <int> sort-mode: 0; // 0 size desc, 1 name asc, 2 items desc
+    in property <int> selected-node: -1;
+    in property <[StorageRow]> rows;
+    in property <[TreemapTile]> tiles;
+
+    callback drive-selected(path: string);
+    callback cancel-clicked();
+    callback rescan-clicked();
+    callback node-selected(node-id: int);
+    callback node-opened(node-id: int);
+    callback up-clicked();
+    callback sort-changed(mode: int);
+    callback open-in-lotus();
+    callback reveal-in-parent();
+    callback closed();
+
+    pure function tile-color(idx: int) -> color {
+        return idx == 0 ? (Theme.dark ? #36417A : #C9D0F5)
+            : idx == 1 ? (Theme.dark ? #2B4E4A : #C0E2DD)
+            : idx == 2 ? (Theme.dark ? #4E4330 : #EFE0C2)
+            : idx == 3 ? (Theme.dark ? #47364F : #DEC9E8)
+            : idx == 4 ? (Theme.dark ? #344B38 : #C8E2CC)
+            : (Theme.dark ? #4F363B : #EBCFD4);
+    }
+
+    public function focus-modal() {
+        scope.focus();
+    }
+
+    background: Theme.scrim;
+
+    scope := FocusScope {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.scanning {
+                    root.cancel-clicked();
+                } else {
+                    root.closed();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        TouchArea {
+            clicked => { root.closed(); }
+        }
+
+        card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: clamp(root.width - 56px, 760px, 1140px);
+            height: clamp(root.height - 56px, 460px, 740px);
+            border-radius: 6px;
+            background: Theme.dialog-bg;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000038;
+            drop-shadow-offset-y: 8px;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+
+                // Header
+                HorizontalLayout {
+                    spacing: 8px;
+                    Image {
+                        source: Icons.hard-drive;
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.accent;
+                    }
+                    Text {
+                        text: "Storage Analyzer";
+                        font-size: Theme.font-size-title;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { width: 8px; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        for drive in root.drives: ChipButton {
+                            label: drive.label;
+                            active: drive.path == root.current-drive;
+                            clicked => { root.drive-selected(drive.path); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.scanning: CommandButton {
+                        icon: Icons.x;
+                        text: "Cancel";
+                        subtle-border: true;
+                        clicked => { root.cancel-clicked(); }
+                    }
+                    if !root.scanning: CommandButton {
+                        icon: Icons.rotate-cw;
+                        text: "Rescan";
+                        subtle-border: true;
+                        clicked => { root.rescan-clicked(); }
+                    }
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: Theme.radius-small;
+                        background: close-ta.has-hover ? Theme.hover : transparent;
+                        Image {
+                            source: Icons.x;
+                            width: 14px;
+                            height: 14px;
+                            colorize: close-ta.has-hover ? Theme.text : Theme.text-tertiary;
+                        }
+                        close-ta := TouchArea {
+                            clicked => { root.closed(); }
+                        }
+                    }
+                }
+
+                // Stats & status bar
+                Rectangle {
+                    height: 30px;
+                    border-radius: Theme.radius-small;
+                    background: Theme.chrome-bg;
+                    border-width: 1px;
+                    border-color: Theme.divider;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 14px;
+                        Text {
+                            text: "Logical size: " + root.total-size-text;
+                            font-size: Theme.font-size-small;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.files-text + " files";
+                            font-size: Theme.font-size-xs;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.dirs-text + " folders";
+                            font-size: Theme.font-size-xs;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.duration-text;
+                            font-size: Theme.font-size-xs;
+                            color: Theme.text-tertiary;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if root.status-warn: Image {
+                            source: Icons.alert;
+                            width: 13px;
+                            height: 13px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.danger;
+                        }
+                        Text {
+                            text: root.status-text;
+                            font-size: Theme.font-size-xs;
+                            font-weight: root.status-warn ? 600 : 400;
+                            color: root.status-warn ? Theme.danger : Theme.text-secondary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // Navigation, Sort & Actions bar
+                HorizontalLayout {
+                    spacing: 6px;
+                    CommandButton {
+                        icon: Icons.arrow-up;
+                        text: "Up";
+                        enabled: root.can-up;
+                        clicked => { root.up-clicked(); }
+                    }
+                    Text {
+                        text: root.current-path;
+                        font-size: Theme.font-size-small;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    ChipButton {
+                        label: "Size";
+                        active: root.sort-mode == 0;
+                        clicked => { root.sort-changed(0); }
+                    }
+                    ChipButton {
+                        label: "Name";
+                        active: root.sort-mode == 1;
+                        clicked => { root.sort-changed(1); }
+                    }
+                    ChipButton {
+                        label: "Items";
+                        active: root.sort-mode == 2;
+                        clicked => { root.sort-changed(2); }
+                    }
+                    Rectangle { width: 6px; }
+                    CommandButton {
+                        icon: Icons.external-link;
+                        text: "Open in Lotus";
+                        subtle-border: true;
+                        enabled: root.has-selection;
+                        clicked => { root.open-in-lotus(); }
+                    }
+                    CommandButton {
+                        icon: Icons.folder;
+                        text: "Reveal in Parent";
+                        subtle-border: true;
+                        enabled: root.has-selection;
+                        clicked => { root.reveal-in-parent(); }
+                    }
+                }
+
+                // Split Body: Hierarchical List + Treemap
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 10px;
+
+                    // Left: Size-sorted list
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: Theme.radius-small;
+                        background: Theme.content-bg;
+                        border-width: 1px;
+                        border-color: Theme.divider;
+                        clip: true;
+
+                        VerticalLayout {
+                            Rectangle {
+                                height: 26px;
+                                background: Theme.chrome-bg;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "Name";
+                                        font-size: Theme.font-size-xs;
+                                        font-weight: 600;
+                                        color: Theme.text-secondary;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        width: 68px;
+                                        text: "Share";
+                                        font-size: Theme.font-size-xs;
+                                        font-weight: 600;
+                                        color: Theme.text-secondary;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        width: 72px;
+                                        text: "Size";
+                                        font-size: Theme.font-size-xs;
+                                        font-weight: 600;
+                                        color: Theme.text-secondary;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        width: 48px;
+                                        text: "Items";
+                                        font-size: Theme.font-size-xs;
+                                        font-weight: 600;
+                                        color: Theme.text-secondary;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                Rectangle {
+                                    y: parent.height - 1px;
+                                    height: 1px;
+                                    background: Theme.divider;
+                                }
+                            }
+
+                            if root.rows.length == 0: VerticalLayout {
+                                vertical-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: root.scanning ? "Scanning drive…" : "No items to display.";
+                                    font-size: Theme.font-size-small;
+                                    color: Theme.text-tertiary;
+                                    horizontal-alignment: center;
+                                }
+                            }
+
+                            if root.rows.length > 0: ScrollView {
+                                vertical-stretch: 1;
+                                viewport-width: self.visible-width;
+                                viewport-height: max(self.visible-height, list-col.preferred-height);
+
+                                list-col := VerticalLayout {
+                                    width: parent.width;
+                                    for row in root.rows: Rectangle {
+                                        height: 28px;
+                                        background: row.node-id == root.selected-node
+                                            ? Theme.selected
+                                            : row-ta.has-hover
+                                                ? Theme.hover
+                                                : transparent;
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            Image {
+                                                source: row.is-dir ? Icons.folder : Icons.file;
+                                                width: 14px;
+                                                height: 14px;
+                                                y: (parent.height - self.height) / 2;
+                                                colorize: row.is-dir ? Theme.accent : Theme.icon;
+                                            }
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: row.name;
+                                                font-size: Theme.font-size-small;
+                                                color: Theme.text;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            VerticalLayout {
+                                                width: 68px;
+                                                alignment: center;
+                                                spacing: 1px;
+                                                UsageBar { value: row.percent; }
+                                                Text {
+                                                    text: row.percent-text;
+                                                    font-size: 9px;
+                                                    color: Theme.text-tertiary;
+                                                    horizontal-alignment: right;
+                                                }
+                                            }
+                                            Text {
+                                                width: 72px;
+                                                text: row.size-text;
+                                                font-size: Theme.font-size-xs;
+                                                color: Theme.text-secondary;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                width: 48px;
+                                                text: row.items-text;
+                                                font-size: Theme.font-size-xs;
+                                                color: Theme.text-tertiary;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        row-ta := TouchArea {
+                                            clicked => { root.node-selected(row.node-id); }
+                                            double-clicked => {
+                                                if row.is-dir {
+                                                    root.node-opened(row.node-id);
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            y: parent.height - 1px;
+                                            height: 1px;
+                                            background: Theme.divider;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Right: Squarified Treemap
+                    treemap := Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: Theme.radius-small;
+                        background: Theme.content-bg;
+                        border-width: 1px;
+                        border-color: Theme.divider;
+                        clip: true;
+
+                        if root.tiles.length == 0: Text {
+                            text: root.scanning ? "Building treemap…" : "No data to visualize.";
+                            font-size: Theme.font-size-small;
+                            color: Theme.text-tertiary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        for tile in root.tiles: Rectangle {
+                            x: tile.x * treemap.width + 1px;
+                            y: tile.y * treemap.height + 1px;
+                            width: max(0px, tile.w * treemap.width - 2px);
+                            height: max(0px, tile.h * treemap.height - 2px);
+                            border-radius: 3px;
+                            background: root.tile-color(tile.color-idx);
+                            border-width: tile.node-id == root.selected-node && tile.node-id >= 0 ? 2px : 1px;
+                            border-color: tile.node-id == root.selected-node && tile.node-id >= 0
+                                ? Theme.accent
+                                : Theme.divider;
+                            clip: true;
+
+                            if self.width >= 56px && self.height >= 28px: VerticalLayout {
+                                padding: 4px;
+                                spacing: 1px;
+                                Text {
+                                    text: tile.name;
+                                    font-size: Theme.font-size-xs;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                }
+                                if parent.height >= 42px: Text {
+                                    text: tile.size-text;
+                                    font-size: 10px;
+                                    color: Theme.text-secondary;
+                                    overflow: elide;
+                                }
+                            }
+
+                            TouchArea {
+                                clicked => {
+                                    if tile.node-id >= 0 {
+                                        root.node-selected(tile.node-id);
+                                    }
+                                }
+                                double-clicked => {
+                                    if tile.node-id >= 0 && tile.is-dir {
+                                        root.node-opened(tile.node-id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

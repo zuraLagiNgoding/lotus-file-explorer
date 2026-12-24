@@ -482,7 +482,7 @@ impl Controller {
         });
     }
 
-    fn push_undo(&mut self, entry: UndoEntry) {
+    pub(super) fn push_undo(&mut self, entry: UndoEntry) {
         self.undo_stack.push(entry);
         if self.undo_stack.len() > MAX_UNDO_STACK {
             self.undo_stack.remove(0);
@@ -490,7 +490,11 @@ impl Controller {
     }
 
     pub(super) fn undo(&mut self) {
-        if self.dialog.is_some() || self.rename_target.is_some() || !self.busy_ops.is_empty() {
+        if self.dialog.is_some()
+            || self.rename_target.is_some()
+            || self.batch_rename.open
+            || !self.busy_ops.is_empty()
+        {
             return;
         }
         let Some(entry) = self.undo_stack.pop() else {
@@ -515,6 +519,64 @@ impl Controller {
                         Err(err) => {
                             c.show_message("Couldn't undo rename", &io_message(&err, &target_name))
                         }
+                    });
+                });
+            }
+            UndoEntry::BatchRename { pairs } => {
+                let reverse_pairs: Vec<(PathBuf, PathBuf)> = pairs
+                    .into_iter()
+                    .rev()
+                    .map(|(from, to)| (to, from))
+                    .collect();
+                let label = format!("Undoing rename of {}", count_label(reverse_pairs.len()));
+                self.busy_ops.push(label.clone());
+                self.sync_status();
+                self.spawn_bg(move || {
+                    let report = crate::batch_rename::execute_rename_pairs(&reverse_pairs, 0);
+                    post(move |c| {
+                        if let Some(pos) = c.busy_ops.iter().position(|l| *l == label) {
+                            c.busy_ops.remove(pos);
+                        }
+                        let mut affected: Vec<PathBuf> = Vec::new();
+                        let mut select_paths: HashSet<PathBuf> = HashSet::new();
+                        for (_, to) in &report.succeeded {
+                            if let Some(parent) = to.parent() {
+                                if !affected.iter().any(|a| a == parent) {
+                                    affected.push(parent.to_path_buf());
+                                }
+                            }
+                            select_paths.insert(to.clone());
+                        }
+                        if !affected.is_empty() {
+                            for group in &mut c.tabs {
+                                for tab in group.panes_mut() {
+                                    if let Some(dir) = tab.location.folder() {
+                                        if affected.iter().any(|a| a == dir) {
+                                            tab.pending_select_set = select_paths.clone();
+                                        }
+                                    }
+                                }
+                            }
+                            c.refresh_folders(&affected);
+                        }
+                        if !report.failed.is_empty() {
+                            let details = report
+                                .failed
+                                .iter()
+                                .take(5)
+                                .map(|f| format!("{} -> {}: {}", f.old_name, f.new_name, f.error))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            c.show_message(
+                                "Couldn't undo some renames",
+                                &format!(
+                                    "Restored {}, failed {}.\n{details}",
+                                    report.succeeded.len(),
+                                    report.failed.len()
+                                ),
+                            );
+                        }
+                        c.sync_status();
                     });
                 });
             }

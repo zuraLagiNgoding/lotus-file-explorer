@@ -3,15 +3,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod batch_rename;
 mod command_palette;
 mod config;
 mod format;
 mod fs_scan;
+mod git;
 mod location;
 mod media;
 mod path_prompt;
 mod preview;
 mod shortcuts;
+mod storage_analyzer;
 mod tabs;
 mod win;
 

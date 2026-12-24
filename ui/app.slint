@@ -3,14 +3,16 @@
 // always-visible right preview panel, and menus.
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme, Icons, MenuIcons } from "theme.slint";
-import { FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaletteItem, PaneState, PaneRect, DividerRect, ShortcutInfo } from "types.slint";
+import { FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaletteItem, PaneState, PaneRect, DividerRect, ShortcutInfo, BatchRenameRow, AnalyzerDrive, StorageRow, TreemapTile } from "types.slint";
 import { IconButton, WindowControlButton, CommandButton, VerticalDivider, SidebarSection, SidebarItem, TabButton, TextField } from "widgets.slint";
 import { DetailsView, GridView, HomeView, PaneView, PreviewPanel, InspectorModal, AddressBar, Dialog } from "views.slint";
 import { PathPromptModal } from "path_prompt.slint";
 import { CommandPaletteModal } from "command_palette.slint";
 import { SettingsModal } from "settings.slint";
+import { BatchRenameModal } from "batch_rename.slint";
+import { StorageAnalyzerModal } from "storage_analyzer.slint";
 
-export { Theme, FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaletteItem, PaneState, PaneRect, DividerRect, ShortcutInfo }
+export { Theme, FileItem, TabItem, NavItem, Crumb, PreviewMeta, PaletteItem, PaneState, PaneRect, DividerRect, ShortcutInfo, BatchRenameRow, AnalyzerDrive, StorageRow, TreemapTile }
 
 export component AppWindow inherits Window {
     in property <string> window-title: "Lotus";
@@ -60,6 +62,8 @@ export component AppWindow inherits Window {
     in property <string> empty-text;
     in property <string> status-left;
     in property <string> status-right;
+    in property <string> git-status-label;
+    in property <bool> git-status-error: false;
     in property <bool> has-selection;
     in property <bool> single-selection;
     in property <bool> can-open-new-tab;
@@ -148,6 +152,50 @@ export component AppWindow inherits Window {
     // Settings overlay (opened from the Command Palette)
     in property <bool> settings-open: false;
 
+    // Batch Rename overlay
+    in property <bool> batch-rename-open: false;
+    in property <bool> batch-rename-busy: false;
+    in property <bool> batch-rename-done: false;
+    in property <bool> batch-rename-can-apply: false;
+    in property <int> batch-rename-item-count: 0;
+    in property <string> batch-rename-summary;
+    in property <int> batch-rename-error-count: 0;
+    in property <string> batch-rename-result-text;
+    in property <bool> batch-rename-result-has-errors: false;
+    in-out property <string> batch-rename-find;
+    in-out property <string> batch-rename-replace;
+    in property <bool> batch-rename-case-sensitive: false;
+    in-out property <string> batch-rename-prefix;
+    in-out property <string> batch-rename-suffix;
+    in property <int> batch-rename-numbering-mode: 0;
+    in-out property <string> batch-rename-number-start: "1";
+    in-out property <string> batch-rename-number-step: "1";
+    in-out property <string> batch-rename-number-pad: "2";
+    in-out property <string> batch-rename-number-sep: "_";
+    in property <int> batch-rename-case-mode: 0;
+    in property <int> batch-rename-extension-mode: 0;
+    in-out property <string> batch-rename-extension-replace;
+    in property <[BatchRenameRow]> batch-rename-rows;
+
+    // Storage Analyzer overlay
+    in property <bool> storage-analyzer-open: false;
+    in property <bool> storage-analyzer-scanning: false;
+    in property <string> storage-analyzer-drive;
+    in property <[AnalyzerDrive]> storage-analyzer-drives;
+    in property <string> storage-analyzer-path;
+    in property <bool> storage-analyzer-can-up: false;
+    in property <bool> storage-analyzer-has-selection: false;
+    in property <string> storage-analyzer-total-size;
+    in property <string> storage-analyzer-files;
+    in property <string> storage-analyzer-dirs;
+    in property <string> storage-analyzer-duration;
+    in property <string> storage-analyzer-status;
+    in property <bool> storage-analyzer-status-warn: false;
+    in property <int> storage-analyzer-sort-mode: 0;
+    in property <int> storage-analyzer-selected-node: -1;
+    in property <[StorageRow]> storage-analyzer-rows;
+    in property <[TreemapTile]> storage-analyzer-tiles;
+
     // Centralized keyboard shortcut registry (src/shortcuts.rs)
     in property <[ShortcutInfo]> shortcuts;
     in property <string> shortcut-new-folder;
@@ -215,6 +263,36 @@ export component AppWindow inherits Window {
     callback settings-toggle-preview();
     callback settings-closed();
 
+    // Batch Rename overlay callbacks
+    callback batch-rename-find-edited(text: string);
+    callback batch-rename-replace-edited(text: string);
+    callback batch-rename-case-sensitive-toggled();
+    callback batch-rename-prefix-edited(text: string);
+    callback batch-rename-suffix-edited(text: string);
+    callback batch-rename-numbering-mode-changed(mode: int);
+    callback batch-rename-number-start-edited(text: string);
+    callback batch-rename-number-step-edited(text: string);
+    callback batch-rename-number-pad-edited(text: string);
+    callback batch-rename-number-sep-edited(text: string);
+    callback batch-rename-case-mode-changed(mode: int);
+    callback batch-rename-extension-mode-changed(mode: int);
+    callback batch-rename-extension-replace-edited(text: string);
+    callback batch-rename-reset();
+    callback batch-rename-apply();
+    callback batch-rename-closed();
+
+    // Storage Analyzer overlay callbacks
+    callback storage-analyzer-drive-selected(path: string);
+    callback storage-analyzer-cancel();
+    callback storage-analyzer-rescan();
+    callback storage-analyzer-node-selected(node-id: int);
+    callback storage-analyzer-node-opened(node-id: int);
+    callback storage-analyzer-up();
+    callback storage-analyzer-sort-changed(mode: int);
+    callback storage-analyzer-open-in-lotus();
+    callback storage-analyzer-reveal-in-parent();
+    callback storage-analyzer-closed();
+
     // ---- Functions called from Rust ---------------------------------------
     public function reset-scroll() {
         if root.active-pane == 3 && root.pane-count > 3 { pane3.reset-scroll(); }
@@ -240,6 +318,8 @@ export component AppWindow inherits Window {
     public function focus-path-prompt(cursor-pos: int) { path-prompt.focus-input(cursor-pos); }
     public function focus-command-palette() { palette.focus-input(); }
     public function focus-settings() { settings.focus-modal(); }
+    public function focus-batch-rename() { batch-rename.focus-modal(); }
+    public function focus-storage-analyzer() { storage-analyzer.focus-modal(); }
     public function grid-columns() -> int {
         if root.active-pane == 3 && root.pane-count > 3 { return pane3.grid-columns(); }
         if root.active-pane == 2 && root.pane-count > 2 { return pane2.grid-columns(); }
@@ -366,6 +446,9 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if root.batch-rename-open || root.storage-analyzer-open {
+                return accept;
+            }
             if root.path-prompt-open {
                 if e.text == Key.Escape || (e.modifiers.control && !e.modifiers.alt && e.text == " ") {
                     root.path-prompt-closed();
@@ -378,6 +461,8 @@ export component AppWindow inherits Window {
                         && !root.inspector-expanded
                         && !root.command-palette-open
                         && !root.settings-open
+                        && !root.batch-rename-open
+                        && !root.storage-analyzer-open
                     {
                         root.command("open-path-prompt");
                     }
@@ -398,6 +483,8 @@ export component AppWindow inherits Window {
                         && !root.path-prompt-open
                         && !root.command-palette-open
                         && !root.settings-open
+                        && !root.batch-rename-open
+                        && !root.storage-analyzer-open
                     {
                         root.command("open-command-palette");
                     }
@@ -1316,6 +1403,7 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 12px;
+                            spacing: 12px;
                             Text {
                                 text: root.status-left;
                                 font-size: Theme.font-size-xs;
@@ -1323,6 +1411,23 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
+                            }
+                            if root.git-status-label != "": HorizontalLayout {
+                                spacing: 5px;
+                                Image {
+                                    source: root.git-status-error ? Icons.alert : Icons.git-branch;
+                                    width: 12px;
+                                    height: 12px;
+                                    y: (parent.height - self.height) / 2;
+                                    colorize: root.git-status-error ? Theme.danger : Theme.text-secondary;
+                                }
+                                Text {
+                                    text: root.git-status-label;
+                                    font-size: Theme.font-size-xs;
+                                    color: root.git-status-error ? Theme.danger : Theme.text-secondary;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                             }
                             Text {
                                 text: root.status-right;
@@ -1544,6 +1649,88 @@ export component AppWindow inherits Window {
         toggle-hidden => { root.settings-toggle-hidden(); }
         toggle-preview => { root.settings-toggle-preview(); }
         closed => { root.settings-closed(); }
+    }
+
+    // ---------------- Batch Rename ----------------
+    batch-rename := BatchRenameModal {
+        visible: root.batch-rename-open;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        busy: root.batch-rename-busy;
+        done: root.batch-rename-done;
+        can-apply: root.batch-rename-can-apply;
+        item-count: root.batch-rename-item-count;
+        summary-text: root.batch-rename-summary;
+        error-count: root.batch-rename-error-count;
+        result-text: root.batch-rename-result-text;
+        result-has-errors: root.batch-rename-result-has-errors;
+        find-text <=> root.batch-rename-find;
+        replace-text <=> root.batch-rename-replace;
+        case-sensitive: root.batch-rename-case-sensitive;
+        prefix-text <=> root.batch-rename-prefix;
+        suffix-text <=> root.batch-rename-suffix;
+        numbering-mode: root.batch-rename-numbering-mode;
+        number-start-text <=> root.batch-rename-number-start;
+        number-step-text <=> root.batch-rename-number-step;
+        number-pad-text <=> root.batch-rename-number-pad;
+        number-sep-text <=> root.batch-rename-number-sep;
+        case-mode: root.batch-rename-case-mode;
+        extension-mode: root.batch-rename-extension-mode;
+        extension-replace-text <=> root.batch-rename-extension-replace;
+        rows: root.batch-rename-rows;
+        find-edited(t) => { root.batch-rename-find-edited(t); }
+        replace-edited(t) => { root.batch-rename-replace-edited(t); }
+        case-sensitive-toggled => { root.batch-rename-case-sensitive-toggled(); }
+        prefix-edited(t) => { root.batch-rename-prefix-edited(t); }
+        suffix-edited(t) => { root.batch-rename-suffix-edited(t); }
+        numbering-mode-changed(m) => { root.batch-rename-numbering-mode-changed(m); }
+        number-start-edited(t) => { root.batch-rename-number-start-edited(t); }
+        number-step-edited(t) => { root.batch-rename-number-step-edited(t); }
+        number-pad-edited(t) => { root.batch-rename-number-pad-edited(t); }
+        number-sep-edited(t) => { root.batch-rename-number-sep-edited(t); }
+        case-mode-changed(m) => { root.batch-rename-case-mode-changed(m); }
+        extension-mode-changed(m) => { root.batch-rename-extension-mode-changed(m); }
+        extension-replace-edited(t) => { root.batch-rename-extension-replace-edited(t); }
+        reset-clicked => { root.batch-rename-reset(); }
+        apply-clicked => { root.batch-rename-apply(); }
+        closed => { root.batch-rename-closed(); }
+    }
+
+    // ---------------- Storage Analyzer ----------------
+    storage-analyzer := StorageAnalyzerModal {
+        visible: root.storage-analyzer-open;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        scanning: root.storage-analyzer-scanning;
+        current-drive: root.storage-analyzer-drive;
+        drives: root.storage-analyzer-drives;
+        current-path: root.storage-analyzer-path;
+        can-up: root.storage-analyzer-can-up;
+        has-selection: root.storage-analyzer-has-selection;
+        total-size-text: root.storage-analyzer-total-size;
+        files-text: root.storage-analyzer-files;
+        dirs-text: root.storage-analyzer-dirs;
+        duration-text: root.storage-analyzer-duration;
+        status-text: root.storage-analyzer-status;
+        status-warn: root.storage-analyzer-status-warn;
+        sort-mode: root.storage-analyzer-sort-mode;
+        selected-node: root.storage-analyzer-selected-node;
+        rows: root.storage-analyzer-rows;
+        tiles: root.storage-analyzer-tiles;
+        drive-selected(p) => { root.storage-analyzer-drive-selected(p); }
+        cancel-clicked => { root.storage-analyzer-cancel(); }
+        rescan-clicked => { root.storage-analyzer-rescan(); }
+        node-selected(id) => { root.storage-analyzer-node-selected(id); }
+        node-opened(id) => { root.storage-analyzer-node-opened(id); }
+        up-clicked => { root.storage-analyzer-up(); }
+        sort-changed(m) => { root.storage-analyzer-sort-changed(m); }
+        open-in-lotus => { root.storage-analyzer-open-in-lotus(); }
+        reveal-in-parent => { root.storage-analyzer-reveal-in-parent(); }
+        closed => { root.storage-analyzer-closed(); }
     }
 
     // ---------------- Dialog ----------------

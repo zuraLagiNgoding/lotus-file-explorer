@@ -538,6 +538,15 @@ impl Controller {
             Location::ThisPc => count_label(self.drives.len()),
         };
         ui.set_status_left(left.into());
+        let (git_label, git_error) = match &tab.git_state {
+            crate::git::GitQueryResult::NotRepo => (String::new(), false),
+            crate::git::GitQueryResult::Ready(snapshot) => {
+                (snapshot.summary.display_label(), false)
+            }
+            crate::git::GitQueryResult::Unavailable(msg) => (msg.clone(), true),
+        };
+        ui.set_git_status_label(git_label.into());
+        ui.set_git_status_error(git_error);
         let right = match self.busy_ops.as_slice() {
             [] if tab.loading => "Loading…".to_string(),
             [] if tab.searching => "Searching…".to_string(),

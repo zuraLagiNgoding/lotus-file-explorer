@@ -23,6 +23,8 @@ impl Controller {
             || self.ui().get_inspector_expanded()
             || self.command_palette.open
             || self.ui().get_settings_open()
+            || self.batch_rename.open
+            || self.storage_analyzer.open
         {
             return;
         }

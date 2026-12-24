@@ -665,6 +665,7 @@ pub struct FileListData {
     pub thumbs: HashMap<usize, Image>,
     pub folder: Option<PathBuf>,
     pub cut: HashSet<PathBuf>,
+    pub git_snapshot: Option<std::sync::Arc<crate::git::GitStatusSnapshot>>,
 }
 
 pub struct FileListModel {
@@ -722,6 +723,11 @@ impl FileListModel {
             dimmed: e.hidden || data.cut.contains(&e.path),
             usage: 0.0,
             detail: detail.into(),
+            git_status: data
+                .git_snapshot
+                .as_ref()
+                .and_then(|s| s.status_for(&e.path))
+                .map_or(0, |s| s.ui_code()),
         }
     }
 }
@@ -785,6 +791,8 @@ pub struct Tab {
     /// Type-to-select buffer and the time of the last keystroke.
     type_ahead: String,
     type_ahead_at: Option<Instant>,
+    pub git_state: crate::git::GitQueryResult,
+    pub git_gen: u64,
 }
 
 impl Tab {
@@ -821,7 +829,22 @@ impl Tab {
             dirty: false,
             type_ahead: String::new(),
             type_ahead_at: None,
+            git_state: crate::git::GitQueryResult::NotRepo,
+            git_gen: 0,
         }
+    }
+
+    pub fn set_git_state(&mut self, state: crate::git::GitQueryResult) {
+        if self.git_state == state {
+            return;
+        }
+        let snapshot = match &state {
+            crate::git::GitQueryResult::Ready(s) => Some(s.clone()),
+            _ => None,
+        };
+        self.git_state = state;
+        self.model.data.borrow_mut().git_snapshot = snapshot;
+        self.model.notify.reset();
     }
 
     // ---- History ---------------------------------------------------------
@@ -832,7 +855,12 @@ impl Tab {
             let previous = std::mem::replace(&mut self.location, location);
             self.back.push(previous);
             self.forward.clear();
-            self.model.data.borrow_mut().folder = folder;
+            let mut data = self.model.data.borrow_mut();
+            data.folder = folder;
+            data.git_snapshot = None;
+            drop(data);
+            self.git_state = crate::git::GitQueryResult::NotRepo;
+            self.git_gen = self.git_gen.wrapping_add(1);
         }
     }
 
@@ -842,7 +870,12 @@ impl Tab {
                 let folder = loc.folder().map(PathBuf::from);
                 let current = std::mem::replace(&mut self.location, loc);
                 self.forward.push(current);
-                self.model.data.borrow_mut().folder = folder;
+                let mut data = self.model.data.borrow_mut();
+                data.folder = folder;
+                data.git_snapshot = None;
+                drop(data);
+                self.git_state = crate::git::GitQueryResult::NotRepo;
+                self.git_gen = self.git_gen.wrapping_add(1);
                 true
             }
             None => false,
@@ -855,7 +888,12 @@ impl Tab {
                 let folder = loc.folder().map(PathBuf::from);
                 let current = std::mem::replace(&mut self.location, loc);
                 self.back.push(current);
-                self.model.data.borrow_mut().folder = folder;
+                let mut data = self.model.data.borrow_mut();
+                data.folder = folder;
+                data.git_snapshot = None;
+                drop(data);
+                self.git_state = crate::git::GitQueryResult::NotRepo;
+                self.git_gen = self.git_gen.wrapping_add(1);
                 true
             }
             None => false,

@@ -414,6 +414,25 @@ export component DetailsView inherits FileViewBase {
                                 overflow: elide;
                                 horizontal-stretch: 1;
                             }
+                            if row.item.git-status > 0 && root.rename-row != row.idx: Text {
+                                text: row.item.git-status == 1 ? "M"
+                                    : row.item.git-status == 2 ? "A"
+                                    : row.item.git-status == 3 ? "D"
+                                    : row.item.git-status == 4 ? "R"
+                                    : row.item.git-status == 5 ? "U"
+                                    : "!";
+                                font-size: Theme.font-size-xs;
+                                font-weight: 700;
+                                color: row.item.git-status == 1 ? Theme.git-modified
+                                    : row.item.git-status == 2 ? Theme.git-added
+                                    : row.item.git-status == 3 ? Theme.git-deleted
+                                    : row.item.git-status == 4 ? Theme.git-renamed
+                                    : row.item.git-status == 5 ? Theme.git-untracked
+                                    : Theme.git-conflict;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                width: 14px;
+                            }
                         }
                     }
                     Text {
@@ -768,6 +787,34 @@ export component GridView inherits FileViewBase {
                         width: 42px;
                         height: 42px;
                         image-fit: contain;
+                    }
+                    if tile.item.git-status > 0: Rectangle {
+                        x: parent.width - self.width;
+                        y: 0px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 3px;
+                        background: Theme.chrome-bg;
+                        border-width: 1px;
+                        border-color: Theme.divider;
+                        Text {
+                            text: tile.item.git-status == 1 ? "M"
+                                : tile.item.git-status == 2 ? "A"
+                                : tile.item.git-status == 3 ? "D"
+                                : tile.item.git-status == 4 ? "R"
+                                : tile.item.git-status == 5 ? "U"
+                                : "!";
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: tile.item.git-status == 1 ? Theme.git-modified
+                                : tile.item.git-status == 2 ? Theme.git-added
+                                : tile.item.git-status == 3 ? Theme.git-deleted
+                                : tile.item.git-status == 4 ? Theme.git-renamed
+                                : tile.item.git-status == 5 ? Theme.git-untracked
+                                : Theme.git-conflict;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
                 }
                 Text {

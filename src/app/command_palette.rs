@@ -17,6 +17,7 @@ impl Controller {
             has_selection: !selected.is_empty(),
             single_selection: selected.len() == 1,
             can_paste: win::clipboard::has_files() || self.clipboard.is_some(),
+            has_drives: !self.drives.is_empty(),
         }
     }
 
@@ -45,6 +46,8 @@ impl Controller {
             || self.ui().get_inspector_expanded()
             || self.ui().get_settings_open()
             || self.path_prompt.open
+            || self.batch_rename.open
+            || self.storage_analyzer.open
         {
             return;
         }
@@ -151,6 +154,8 @@ impl Controller {
             || self.ui().get_inspector_expanded()
             || self.path_prompt.open
             || self.command_palette.open
+            || self.batch_rename.open
+            || self.storage_analyzer.open
         {
             return;
         }

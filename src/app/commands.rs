@@ -36,6 +36,8 @@ const X_REFRESH: u32 = 7;
 const X_OPEN_LOCATION: u32 = 8;
 const X_REMOVE_RECENT: u32 = 9;
 const X_OPEN_SPLIT: u32 = 10;
+const X_BATCH_RENAME: u32 = 11;
+const X_ANALYZE_STORAGE: u32 = 12;
 
 fn extra(id: u32, label: &str, enabled: bool) -> MenuExtra {
     MenuExtra::Item {
@@ -96,9 +98,7 @@ impl Controller {
             "open-path-prompt" => self.open_path_prompt(),
             "open-command-palette" => self.open_command_palette(),
             "open-settings" => self.open_settings(),
-            "analyze-drive" => {
-                self.show_message("Analyze Drive", "Storage Analyzer is not available yet.")
-            }
+            "analyze-drive" => self.open_storage_analyzer(None),
 
             "select-all" => {
                 self.tab_mut().select_all();
@@ -153,6 +153,7 @@ impl Controller {
             "copy" if in_folder => self.set_clipboard(false),
             "paste" if in_folder => self.paste(),
             "rename" if in_folder => self.prompt_rename(),
+            "batch-rename" if in_folder => self.open_batch_rename(),
             "undo" => self.undo(),
             "delete" if in_folder => self.confirm_delete(false),
             "delete-permanent" if in_folder => self.confirm_delete(true),
@@ -720,6 +721,9 @@ impl Controller {
                         extra(X_PIN, "Pin to sidebar", true)
                     });
                 }
+                if in_folder && entries.len() >= 2 {
+                    extras.push(extra(X_BATCH_RENAME, "Batch rename...", true));
+                }
                 intercept.extend(["open", "explore", "opennewwindow"]);
                 if in_folder {
                     intercept.extend(["rename", "delete", "cut", "copy"]);
@@ -743,9 +747,13 @@ impl Controller {
             MenuFor::Place(key) => {
                 let path = PathBuf::from(key);
                 let pinned = self.config.pinned.contains(&path);
+                let is_drive = crate::location::is_drive_root(&path);
                 items.push(path);
                 extras.push(extra(X_OPEN_NEW_TAB, "Open in new tab", true));
                 extras.push(extra(X_OPEN_SPLIT, "Open in split pane", true));
+                if is_drive {
+                    extras.push(extra(X_ANALYZE_STORAGE, "Analyze Storage", true));
+                }
                 extras.push(if pinned {
                     extra(X_UNPIN, "Unpin from sidebar", true)
                 } else {
@@ -788,6 +796,7 @@ impl Controller {
             (MenuFor::Items, MenuResult::Extra(id)) => match id {
                 X_OPEN_NEW_TAB => self.command("open-new-tab"),
                 X_OPEN_SPLIT => self.command("open-split-pane"),
+                X_BATCH_RENAME => self.command("batch-rename"),
                 X_PIN => self.command("pin"),
                 X_UNPIN => {
                     if let [entry] = self.tab().selected_entries().as_slice() {
@@ -811,6 +820,10 @@ impl Controller {
                 _ => {}
             },
             (MenuFor::Place(key), result) => {
+                if matches!(result, MenuResult::Extra(X_ANALYZE_STORAGE)) {
+                    self.open_storage_analyzer(Some(PathBuf::from(key)));
+                    return;
+                }
                 self.context_key = Some(key);
                 let name = match result {
                     MenuResult::Verb(v) if v == "open" || v == "explore" => "context-open",

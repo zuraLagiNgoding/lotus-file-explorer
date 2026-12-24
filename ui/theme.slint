@@ -49,6 +49,14 @@ export global Theme {
     out property <color> usage-track: dark ? #2A2A32 : #E3E3DF;
     out property <color> usage-warn: dark ? #F26D78 : #D13438;
 
+    // Git status badge colors (subtle, accessible in both light and dark themes)
+    out property <color> git-modified: dark ? #E5B567 : #B86E00;
+    out property <color> git-added: dark ? #73C991 : #1F7A3E;
+    out property <color> git-deleted: dark ? #F26D78 : #C5282F;
+    out property <color> git-renamed: dark ? #73BDF2 : #1A6DB5;
+    out property <color> git-untracked: dark ? #9C9CA6 : #626268;
+    out property <color> git-conflict: dark ? #FF8080 : #D13438;
+
     // Metrics (compact, comfortable density)
     out property <length> radius: 5px;
     out property <length> radius-small: 4px;
@@ -114,6 +122,7 @@ export global Icons {
     out property <image> star: @image-url("icons/star.svg");
     out property <image> columns-2: @image-url("icons/columns-2.svg");
     out property <image> rows-2: @image-url("icons/rows-2.svg");
+    out property <image> git-branch: @image-url("icons/git-branch.svg");
 
     // Sidebar icon lookup by key (keys are produced in src/app/).
     public pure function nav(key: string) -> image {

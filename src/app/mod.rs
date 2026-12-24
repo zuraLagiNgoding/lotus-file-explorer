@@ -6,10 +6,12 @@
 //! - [`file_ops`]: clipboard, drag-and-drop, create/rename/delete, dialogs.
 //! - [`sync`]: theme management and Rust → Slint UI state synchronization.
 
+mod batch_rename;
 mod command_palette;
 mod commands;
 mod file_ops;
 mod path_prompt;
+mod storage_analyzer;
 mod sync;
 
 use std::cell::RefCell;
@@ -80,6 +82,9 @@ pub(super) enum UndoEntry {
     Rename {
         from: PathBuf,
         to: PathBuf,
+    },
+    BatchRename {
+        pairs: Vec<(PathBuf, PathBuf)>,
     },
     /// `(orig_dir, moved_paths)` groups for reversing a move.
     Move {
@@ -169,6 +174,8 @@ pub struct Controller {
     pub(super) path_icons: HashMap<PathBuf, i32>,
 
     pub(super) dialog: Option<PendingDialog>,
+    pub(super) batch_rename: crate::batch_rename::BatchRenameState,
+    pub(super) storage_analyzer: crate::storage_analyzer::StorageAnalyzerState,
     pub(super) command_palette: crate::command_palette::CommandPaletteState,
     pub(super) path_prompt: crate::path_prompt::PathPromptState,
     pub(super) path_prompt_debounce: slint::Timer,
@@ -183,6 +190,7 @@ pub struct Controller {
     pub(super) split_drop_target_pane: usize,
     pub(super) search_debounce: slint::Timer,
     pub(super) undo_stack: Vec<UndoEntry>,
+    pub(super) git_cache: HashMap<PathBuf, (Instant, crate::git::GitQueryResult)>,
 
     pub(super) tabs_model: Rc<VecModel<TabItem>>,
 }
@@ -239,6 +247,8 @@ impl Controller {
             recent_items: Vec::new(),
             path_icons: HashMap::new(),
             dialog: None,
+            batch_rename: crate::batch_rename::BatchRenameState::new(),
+            storage_analyzer: crate::storage_analyzer::StorageAnalyzerState::new(),
             command_palette: crate::command_palette::CommandPaletteState::new(),
             path_prompt: crate::path_prompt::PathPromptState::new(),
             path_prompt_debounce: slint::Timer::default(),
@@ -253,6 +263,7 @@ impl Controller {
             split_drop_target_pane: 0,
             search_debounce: slint::Timer::default(),
             undo_stack: Vec::new(),
+            git_cache: HashMap::new(),
             tabs_model: Rc::new(VecModel::default()),
         };
         debug_assert!(
@@ -432,7 +443,11 @@ impl Controller {
             |maximized| post(move |c| c.ui().set_window_maximized(maximized)),
             |forward| {
                 post(move |c| {
-                    if c.dialog.is_none() && !c.path_prompt.open {
+                    if c.dialog.is_none()
+                        && !c.path_prompt.open
+                        && !c.batch_rename.open
+                        && !c.storage_analyzer.open
+                    {
                         c.command(if forward { "forward" } else { "back" });
                     }
                 })
@@ -624,15 +639,105 @@ impl Controller {
             return;
         }
         self.load_pane(group, pane, true);
+        self.request_git_status(group, pane, true);
     }
 
     pub(super) fn refresh(&mut self) {
         let pane = self.tabs[self.active].active_pane;
         match self.tab().location {
-            Location::Folder(_) => self.load_pane(self.active, pane, true),
+            Location::Folder(_) => {
+                self.load_pane(self.active, pane, true);
+                self.request_git_status(self.active, pane, true);
+            }
             _ => self.load_places(),
         }
         self.sync_location();
+    }
+
+    /// Asynchronously fetches Git status for `(group, pane)` when inside a
+    /// repository, with a short per-repo cache to avoid redundant spawns.
+    pub(super) fn request_git_status(&mut self, group: usize, pane: usize, force_refresh: bool) {
+        const GIT_CACHE_TTL: Duration = Duration::from_secs(3);
+
+        let Some(dir) = self
+            .pane(group, pane)
+            .and_then(|t| t.location.folder().map(PathBuf::from))
+        else {
+            if let Some(tab) = self.pane_mut(group, pane) {
+                tab.git_gen = tab.git_gen.wrapping_add(1);
+                tab.set_git_state(crate::git::GitQueryResult::NotRepo);
+            }
+            if self.is_active_pane(group, pane) {
+                self.sync_status();
+            }
+            return;
+        };
+
+        let Some(repo_root) = crate::git::find_repo_marker(&dir) else {
+            if let Some(tab) = self.pane_mut(group, pane) {
+                tab.git_gen = tab.git_gen.wrapping_add(1);
+                tab.set_git_state(crate::git::GitQueryResult::NotRepo);
+            }
+            if self.is_active_pane(group, pane) {
+                self.sync_status();
+            }
+            return;
+        };
+
+        if !force_refresh {
+            if let Some((fetched_at, cached)) = self.git_cache.get(&repo_root).cloned() {
+                if fetched_at.elapsed() < GIT_CACHE_TTL {
+                    if let Some(tab) = self.pane_mut(group, pane) {
+                        tab.git_gen = tab.git_gen.wrapping_add(1);
+                        tab.set_git_state(cached);
+                    }
+                    if self.is_active_pane(group, pane) {
+                        self.sync_status();
+                    }
+                    return;
+                }
+            }
+        } else {
+            self.git_cache.remove(&repo_root);
+        }
+
+        let Some(tab) = self.pane_mut(group, pane) else {
+            return;
+        };
+        tab.git_gen = tab.git_gen.wrapping_add(1);
+        let git_gen = tab.git_gen;
+        let tab_id = tab.id;
+        let query_dir = dir;
+        let cache_root = repo_root;
+
+        self.spawn_bg(move || {
+            let result = crate::git::query_git_status(&query_dir);
+            post(move |c| c.git_status_ready(tab_id, git_gen, cache_root, result));
+        });
+    }
+
+    fn git_status_ready(
+        &mut self,
+        tab_id: u64,
+        git_gen: u64,
+        repo_root: PathBuf,
+        result: crate::git::GitQueryResult,
+    ) {
+        self.git_cache
+            .insert(repo_root, (Instant::now(), result.clone()));
+        let Some((group, pane)) = self.find_pane(tab_id) else {
+            return;
+        };
+        let Some(tab) = self.pane_mut(group, pane) else {
+            return;
+        };
+        if tab.git_gen != git_gen {
+            return;
+        }
+        tab.set_git_state(result);
+        if self.is_active_pane(group, pane) {
+            self.sync_status();
+        }
     }
 
     /// Starts listing the folder of `(group, pane)` in the background.
@@ -646,6 +751,8 @@ impl Controller {
         let (generation, cancel) = tab.begin_listing(keep_selection);
         tab.dirty = false;
         let tab_id = tab.id;
+
+        self.request_git_status(group, pane, false);
 
         self.spawn_bg(move || {
             let entries = match fs_scan::scan_dir(&path, cancel.flag()) {
@@ -1973,6 +2080,67 @@ fn wire_callbacks(ui: &AppWindow) {
         })
     });
     ui.on_settings_closed(|| with(|c| c.close_settings()));
+    ui.on_batch_rename_find_edited(|t: SharedString| {
+        with(|c| c.batch_rename_update(|r| r.find = t.to_string()))
+    });
+    ui.on_batch_rename_replace_edited(|t: SharedString| {
+        with(|c| c.batch_rename_update(|r| r.replace = t.to_string()))
+    });
+    ui.on_batch_rename_case_sensitive_toggled(|| {
+        with(|c| c.batch_rename_update(|r| r.case_sensitive = !r.case_sensitive))
+    });
+    ui.on_batch_rename_prefix_edited(|t: SharedString| {
+        with(|c| c.batch_rename_update(|r| r.prefix = t.to_string()))
+    });
+    ui.on_batch_rename_suffix_edited(|t: SharedString| {
+        with(|c| c.batch_rename_update(|r| r.suffix = t.to_string()))
+    });
+    ui.on_batch_rename_numbering_mode_changed(|mode| {
+        with(|c| c.set_batch_rename_numbering(mode))
+    });
+    ui.on_batch_rename_number_start_edited(|t: SharedString| {
+        with(|c| {
+            let parsed = t.trim().parse::<u32>().unwrap_or(1);
+            c.batch_rename_update(|r| r.number_start = parsed);
+        })
+    });
+    ui.on_batch_rename_number_step_edited(|t: SharedString| {
+        with(|c| {
+            let parsed = t.trim().parse::<u32>().unwrap_or(1).max(1);
+            c.batch_rename_update(|r| r.number_step = parsed);
+        })
+    });
+    ui.on_batch_rename_number_pad_edited(|t: SharedString| {
+        with(|c| {
+            let parsed = t.trim().parse::<u32>().unwrap_or(1).clamp(1, 6);
+            c.batch_rename_update(|r| r.number_pad = parsed);
+        })
+    });
+    ui.on_batch_rename_number_sep_edited(|t: SharedString| {
+        with(|c| c.batch_rename_update(|r| r.number_separator = t.to_string()))
+    });
+    ui.on_batch_rename_case_mode_changed(|mode| with(|c| c.set_batch_rename_case(mode)));
+    ui.on_batch_rename_extension_mode_changed(|mode| {
+        with(|c| c.set_batch_rename_extension_mode(mode))
+    });
+    ui.on_batch_rename_extension_replace_edited(|t: SharedString| {
+        with(|c| c.batch_rename_update(|r| r.extension_replace = t.to_string()))
+    });
+    ui.on_batch_rename_reset(|| with(|c| c.batch_rename_reset()));
+    ui.on_batch_rename_apply(|| with(|c| c.batch_rename_apply()));
+    ui.on_batch_rename_closed(|| with(|c| c.close_batch_rename()));
+    ui.on_storage_analyzer_drive_selected(|p: SharedString| {
+        with(|c| c.storage_analyzer_select_drive(&p))
+    });
+    ui.on_storage_analyzer_cancel(|| with(|c| c.storage_analyzer_cancel()));
+    ui.on_storage_analyzer_rescan(|| with(|c| c.storage_analyzer_rescan()));
+    ui.on_storage_analyzer_node_selected(|id| with(|c| c.storage_analyzer_select_node(id)));
+    ui.on_storage_analyzer_node_opened(|id| with(|c| c.storage_analyzer_open_node(id)));
+    ui.on_storage_analyzer_up(|| with(|c| c.storage_analyzer_up()));
+    ui.on_storage_analyzer_sort_changed(|m| with(|c| c.storage_analyzer_set_sort(m)));
+    ui.on_storage_analyzer_open_in_lotus(|| with(|c| c.storage_analyzer_open_in_lotus()));
+    ui.on_storage_analyzer_reveal_in_parent(|| with(|c| c.storage_analyzer_reveal_in_parent()));
+    ui.on_storage_analyzer_closed(|| with(|c| c.close_storage_analyzer()));
 }
 
 /// Gives the controller the native window handle once the window exists.

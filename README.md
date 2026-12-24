@@ -30,6 +30,8 @@ Inspector/Preview panel, split panes, and cohesive Light and Dark themes.
 - **Go to Path prompt** (`Ctrl+Space`): terminal-style path entry with debounced
   fuzzy matching, live suggestions, persisted path history, ghost inline
   completion, relative paths, and `Tab` / `Shift+Tab` completion
+- **Command-line launcher (`lotus`)**: open a folder or select a file in an
+  existing Lotus window from a terminal, or open a path in a new window
 
 ### Browsing and file operations
 
@@ -76,6 +78,34 @@ selected.
 - `Ctrl+Backspace` deletes one path segment at a time
 - `Esc` or `Ctrl+Space` closes the prompt
 
+## Command-line launcher
+
+The `lotus` CLI forwards paths to a running Lotus window through `WM_COPYDATA`.
+If Lotus is not running, it starts `lotus-gui.exe` with the requested target.
+When the target is a file, Lotus opens its parent folder and selects the file.
+
+```powershell
+lotus                                # launch or focus Lotus
+lotus .                              # open the current directory
+lotus "C:\Users\me\report final.txt" # open parent folder and select the file
+lotus --new-window "D:\Projects"     # always open a new window
+lotus --help
+lotus --version
+```
+
+Relative paths, forward slashes, spaces, drive roots, and UNC paths are
+accepted. Invalid paths print an error and exit with a non-zero status.
+
+The Windows installer adds the Lotus install folder to PATH. For a local build,
+run `cargo build --release` and then:
+
+```powershell
+.\scripts\install-cli.ps1            # adds target\release to the user PATH
+.\scripts\install-cli.ps1 -Remove    # removes it again
+```
+
+Open a new terminal after changing PATH.
+
 ## Requirements
 
 - Windows 10 or 11 (x64)
@@ -87,9 +117,10 @@ selected.
 ## Build and run
 
 ```powershell
-cargo run                     # debug build, opens Home
-cargo run -- "C:\Windows"     # open a folder directly
-cargo build --release         # optimized binary: target\release\lotus.exe
+cargo run                     # debug GUI build, opens Home
+cargo run -- "C:\Windows"     # open a folder directly in the GUI
+cargo run --bin lotus -- --help        # run the CLI launcher
+cargo build --release         # builds target\release\lotus.exe and lotus-gui.exe
 cargo test                    # unit + integration tests (touch only %TEMP%)
 ```
 

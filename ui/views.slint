@@ -678,14 +678,15 @@ export component GridView inherits FileViewBase {
             property <int> row-no: root.first-row + floor(k / root.columns);
             property <FileItem> item: root.files[idx];
             property <bool> is-drop-target: root.drop-target-row == idx;
+            property <bool> media-rest: item.is-media && !(ta.has-hover || ta.pressed || item.selected || is-drop-target);
             visible: idx < root.files.length;
             x: root.pad + column-no * root.tile-w;
             y: root.pad + row-no * root.tile-h;
             width: root.tile-w - 4px;
             height: root.tile-h - 4px;
             border-radius: Theme.radius;
-            background: is-drop-target ? Theme.selected-hover : item.selected ? (ta.has-hover ? Theme.selected-hover : Theme.selected) : ta.has-hover ? Theme.hover : transparent;
-            border-width: is-drop-target ? 2px : item.selected ? 1px : 0px;
+            background: media-rest ? transparent : is-drop-target ? Theme.selected-hover : item.selected ? (ta.has-hover ? Theme.selected-hover : Theme.selected) : ta.has-hover ? Theme.hover : transparent;
+            border-width: media-rest ? 0px : is-drop-target ? 2px : item.selected ? 1px : (item.is-media && ta.has-hover ? 1px : 0px);
             border-color: is-drop-target ? Theme.accent : Theme.selected-border;
 
             ta := TouchArea {
@@ -749,9 +750,9 @@ export component GridView inherits FileViewBase {
                         width: 88px;
                         height: 64px;
                         border-radius: Theme.radius-small;
-                        background: Theme.card-bg;
-                        border-width: 1px;
-                        border-color: Theme.card-border;
+                        background: tile.media-rest ? transparent : Theme.card-bg;
+                        border-width: tile.media-rest ? 0px : 1px;
+                        border-color: tile.media-rest ? transparent : Theme.card-border;
                         clip: true;
                         Image {
                             source: tile.item.thumb;

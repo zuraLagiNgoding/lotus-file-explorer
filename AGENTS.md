@@ -66,6 +66,11 @@ are the source of truth, not earlier conversation history.
 
 ## Where things are
 
+- CLI entry point: `src/bin/lotus.rs`; shared CLI/IPC logic in `src/cli_args.rs`,
+  `src/cli_target.rs`, `src/ipc.rs`, `src/win/cli_ipc.rs`.
+- GUI entry point: `src/main.rs` (`lotus-gui.exe`); startup target handling in
+  `Controller::install` (`src/app/mod.rs`) and CLI IPC in `Controller::handle_cli_ipc`.
+- PATH setup: `installer/lotus.iss` and `scripts/install-cli.ps1`.
 - UI interface (all properties/callbacks): `ui/app.slint` → `AppWindow`.
 - Command dispatch: `Controller::command` in `src/app/commands.rs` (`src/app/`).
 - Listing pipeline: `Controller::load_tab` (`src/app/mod.rs`) → `fs_scan::scan_dir` →

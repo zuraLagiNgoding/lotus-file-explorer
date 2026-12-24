@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use windows::core::{w, Interface, BOOL, GUID, HRESULT, PCWSTR};
+use windows::core::{Interface, BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, E_NOINTERFACE, E_POINTER,
     HANDLE, HWND, LPARAM, LRESULT, POINT, POINTL, RECT, S_OK, WPARAM,
@@ -41,12 +41,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCDESTROY, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_SIZE, WM_XBUTTONDOWN,
 };
 
+use lotus::cli_ipc::LOTUS_WINDOW_PROP;
+use lotus::ipc::{CliIpcMsg, CLI_IPC_MAGIC};
+
 use super::clipboard::extract_hdrop_paths;
 use super::{wide, OwnerWindow};
 
 const SUBCLASS_ID: usize = 0x4C4F_5455; // "LOTU"
 const TAB_IPC_MAGIC: usize = 0x4C54_5350; // "LTSP"
-const LOTUS_WINDOW_PROP: PCWSTR = w!("LotusFileExplorerWindow");
 const RESIZE_BORDER_PX: i32 = 6;
 const XBUTTON1: u16 = 0x0001;
 const XBUTTON2: u16 = 0x0002;
@@ -211,6 +213,7 @@ struct HookCallbacks {
     on_maximize_change: Box<dyn Fn(bool)>,
     on_mouse_nav: Box<dyn Fn(bool)>,
     on_tab_ipc: Box<dyn Fn(TabIpcMsg) -> bool>,
+    on_cli_ipc: Box<dyn Fn(CliIpcMsg) -> bool>,
     on_capture_lost: Box<dyn Fn()>,
     ole_initialized: bool,
 }
@@ -233,6 +236,7 @@ pub fn install_window_hooks(
     on_maximize_change: impl Fn(bool) + 'static,
     on_mouse_nav: impl Fn(bool) + 'static,
     on_tab_ipc: impl Fn(TabIpcMsg) -> bool + 'static,
+    on_cli_ipc: impl Fn(CliIpcMsg) -> bool + 'static,
     on_capture_lost: impl Fn() + 'static,
 ) {
     if owner.0 == 0 {
@@ -268,6 +272,7 @@ pub fn install_window_hooks(
         on_maximize_change: Box::new(on_maximize_change),
         on_mouse_nav: Box::new(on_mouse_nav),
         on_tab_ipc: Box::new(on_tab_ipc),
+        on_cli_ipc: Box::new(on_cli_ipc),
         on_capture_lost: Box::new(on_capture_lost),
         ole_initialized,
     });
@@ -435,6 +440,20 @@ unsafe extern "system" fn subclass_proc(
                                 let ok = (cb.on_tab_ipc)(ipc);
                                 return LRESULT(if ok { 1 } else { 0 });
                             }
+                        }
+                    }
+                } else if cds.dwData == CLI_IPC_MAGIC
+                    && !cds.lpData.is_null()
+                    && cds.cbData > 0
+                {
+                    let slice = std::slice::from_raw_parts(
+                        cds.lpData as *const u8,
+                        cds.cbData as usize,
+                    );
+                    if let Some(ipc) = CliIpcMsg::decode(slice) {
+                        if let Some(cb) = callbacks {
+                            let ok = (cb.on_cli_ipc)(ipc);
+                            return LRESULT(if ok { 1 } else { 0 });
                         }
                     }
                 }

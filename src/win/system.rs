@@ -18,10 +18,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetDoubleClickTime, ReleaseCapture, SetCapture,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongW, GetWindowRect, IsZoomed, PostMessageW, SendMessageW,
-    SetForegroundWindow, SetWindowLongW, SetWindowPos, GWL_STYLE, HTCAPTION, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_CLOSE, WM_LBUTTONUP,
-    WM_NCLBUTTONDOWN, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    GetCursorPos, GetWindowLongW, GetWindowRect, IsIconic, IsZoomed, PostMessageW, SendMessageW,
+    SetForegroundWindow, SetWindowLongW, SetWindowPos, ShowWindow, GWL_STYLE, HTCAPTION,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
+    WM_LBUTTONUP, WM_NCLBUTTONDOWN, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 use super::{from_wide, OwnerWindow};
@@ -181,12 +182,16 @@ pub fn set_window_pos(owner: OwnerWindow, x: i32, y: i32) {
     }
 }
 
-/// Brings the window to the foreground.
+/// Brings the window to the foreground, restoring it first if minimized.
 pub fn bring_to_front(owner: OwnerWindow) {
-    if owner.0 != 0 {
-        unsafe {
-            let _ = SetForegroundWindow(owner.hwnd());
+    if owner.0 == 0 {
+        return;
+    }
+    unsafe {
+        if IsIconic(owner.hwnd()).as_bool() {
+            let _ = ShowWindow(owner.hwnd(), SW_RESTORE);
         }
+        let _ = SetForegroundWindow(owner.hwnd());
     }
 }
 

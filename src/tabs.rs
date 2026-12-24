@@ -716,6 +716,7 @@ impl FileListModel {
             modified_text: modified_text.into(),
             icon: media::icon_image(e.icon),
             has_thumb: thumb.is_some(),
+            is_media: media::has_thumbnail(&e.ext),
             thumb: thumb.unwrap_or_default(),
             selected: e.selected,
             dimmed: e.hidden || data.cut.contains(&e.path),

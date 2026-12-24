@@ -8,7 +8,8 @@
 #define MyAppName "Lotus"
 #define MyAppPublisher "Lotus"
 #define MyAppURL "https://github.com/zuraLagiNgoding/lotus-file-explorer"
-#define MyAppExeName "lotus.exe"
+#define MyAppExeName "lotus-gui.exe"
+#define MyAppCliName "lotus.exe"
 
 [Setup]
 ; Stable AppId ensures upgrades replace previous versions cleanly in place.
@@ -38,6 +39,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=no
+; Notify running apps after the PATH update in [Code] (new terminals pick it up).
+ChangesEnvironment=yes
 ; Never touch %APPDATA%\Lotus\config.json during install, upgrade, or uninstall.
 
 [Languages]
@@ -48,6 +51,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\{#MyAppCliName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\lotus.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -56,3 +60,131 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function NormalizePathEntry(const Value: string): string;
+begin
+  Result := Trim(Value);
+  while (Length(Result) > 3) and (Result[Length(Result)] = '\') do
+    Delete(Result, Length(Result), 1);
+  Result := LowerCase(Result);
+end;
+
+function PathContainsEntry(const PathValue, Entry: string): Boolean;
+var
+  Rest, Part, Target: string;
+  P: Integer;
+begin
+  Target := NormalizePathEntry(Entry);
+  Rest := PathValue;
+  Result := False;
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P > 0 then
+    begin
+      Part := Copy(Rest, 1, P - 1);
+      Delete(Rest, 1, P);
+    end
+    else
+    begin
+      Part := Rest;
+      Rest := '';
+    end;
+    if NormalizePathEntry(Part) = Target then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function AppendPathEntry(const PathValue, Entry: string): string;
+begin
+  if Trim(PathValue) = '' then
+    Result := Entry
+  else if PathValue[Length(PathValue)] = ';' then
+    Result := PathValue + Entry
+  else
+    Result := PathValue + ';' + Entry;
+end;
+
+function RemovePathEntry(const PathValue, Entry: string): string;
+var
+  Rest, Part, Target, Kept: string;
+  P: Integer;
+begin
+  Target := NormalizePathEntry(Entry);
+  Rest := PathValue;
+  Kept := '';
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P > 0 then
+    begin
+      Part := Copy(Rest, 1, P - 1);
+      Delete(Rest, 1, P);
+    end
+    else
+    begin
+      Part := Rest;
+      Rest := '';
+    end;
+    if (Part <> '') and (NormalizePathEntry(Part) <> Target) then
+    begin
+      if Kept <> '' then
+        Kept := Kept + ';';
+      Kept := Kept + Part;
+    end;
+  end;
+  Result := Kept;
+end;
+
+procedure AddAppToPath();
+var
+  RootKey: Integer;
+  AppDir, OldPath, NewPath: string;
+begin
+  AppDir := ExpandConstant('{app}');
+  if IsAdminInstallMode then
+    RootKey := HKEY_LOCAL_MACHINE
+  else
+    RootKey := HKEY_CURRENT_USER;
+  if not RegQueryStringValue(RootKey, 'Environment', 'Path', OldPath) then
+    OldPath := '';
+  if PathContainsEntry(OldPath, AppDir) then
+    Exit;
+  NewPath := AppendPathEntry(OldPath, AppDir);
+  if not RegWriteExpandStringValue(RootKey, 'Environment', 'Path', NewPath) then
+    MsgBox('Lotus could not add its folder to PATH. Add "' + AppDir + '" manually to use the lotus command.', mbError, MB_OK);
+end;
+
+procedure RemoveAppFromPath();
+var
+  RootKey: Integer;
+  AppDir, OldPath, NewPath: string;
+begin
+  AppDir := ExpandConstant('{app}');
+  if IsAdminInstallMode then
+    RootKey := HKEY_LOCAL_MACHINE
+  else
+    RootKey := HKEY_CURRENT_USER;
+  if not RegQueryStringValue(RootKey, 'Environment', 'Path', OldPath) then
+    Exit;
+  if not PathContainsEntry(OldPath, AppDir) then
+    Exit;
+  NewPath := RemovePathEntry(OldPath, AppDir);
+  RegWriteExpandStringValue(RootKey, 'Environment', 'Path', NewPath);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    AddAppToPath;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RemoveAppFromPath;
+end;

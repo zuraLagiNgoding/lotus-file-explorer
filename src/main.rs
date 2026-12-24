@@ -13,8 +13,10 @@ mod preview;
 mod tabs;
 mod win;
 
+use lotus::cli_target::OpenTarget;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
+use std::path::PathBuf;
 use std::time::Duration;
 
 slint::include_modules!();
@@ -78,25 +80,65 @@ fn parse_startup_mode() -> ParsedStartup {
             i += 1;
         }
     }
-    let mode = match rest.first().map(String::as_str) {
-        Some("--detach") if rest.len() >= 2 => {
-            app::StartupMode::Detach(location::Location::from_key(&rest[1]))
+    let mut new_window = false;
+    let mut open_dir: Option<String> = None;
+    let mut open_file: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--new-window" => {
+                new_window = true;
+                i += 1;
+            }
+            "--open-dir" if i + 1 < rest.len() => {
+                open_dir = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            "--open-file" if i + 1 < rest.len() => {
+                open_file = Some(rest[i + 1].clone());
+                i += 2;
+            }
+            _ => i += 1,
         }
-        Some("--detach-tree") if rest.len() >= 2 => {
-            app::StartupMode::DetachEncoded(rest[1].clone())
+    }
+    let mode = if let Some(dir) = open_dir {
+        app::StartupMode::OpenTarget {
+            target: OpenTarget::Directory(PathBuf::from(dir)),
+            detached: new_window,
         }
-        Some("--detach-split") if rest.len() >= 4 => {
-            let orient = tabs::SplitOrientation::from_code(&rest[1])
-                .unwrap_or(tabs::SplitOrientation::Vertical);
-            let locs: Vec<location::Location> = rest[2..]
-                .iter()
-                .take(tabs::MAX_SPLIT_PANES)
-                .map(|k| location::Location::from_key(k))
-                .collect();
-            app::StartupMode::DetachSplit(orient, locs)
+    } else if let Some(file) = open_file {
+        let file = PathBuf::from(file);
+        let Some(parent) = file.parent().map(PathBuf::from) else {
+            eprintln!("lotus: invalid path for --open-file: \"{}\"", file.display());
+            std::process::exit(2);
+        };
+        app::StartupMode::OpenTarget {
+            target: OpenTarget::File { parent, file },
+            detached: new_window,
         }
-        Some(path) => app::StartupMode::OpenInSession(location::Location::from_key(path)),
-        None => app::StartupMode::Session,
+    } else {
+        match rest.first().map(String::as_str) {
+            Some("--detach") if rest.len() >= 2 => {
+                app::StartupMode::Detach(location::Location::from_key(&rest[1]))
+            }
+            Some("--detach-tree") if rest.len() >= 2 => {
+                app::StartupMode::DetachEncoded(rest[1].clone())
+            }
+            Some("--detach-split") if rest.len() >= 4 => {
+                let orient = tabs::SplitOrientation::from_code(&rest[1])
+                    .unwrap_or(tabs::SplitOrientation::Vertical);
+                let locs: Vec<location::Location> = rest[2..]
+                    .iter()
+                    .take(tabs::MAX_SPLIT_PANES)
+                    .map(|k| location::Location::from_key(k))
+                    .collect();
+                app::StartupMode::DetachSplit(orient, locs)
+            }
+            Some(path) => {
+                app::StartupMode::OpenInSession(location::Location::from_key(path))
+            }
+            None => app::StartupMode::Session,
+        }
     };
     ParsedStartup { mode, pos }
 }

@@ -32,6 +32,8 @@ use crate::win::icons::RgbaImage;
 use crate::win::shell::{self, DriveInfo};
 use crate::win::{self, ComGuard, OwnerWindow};
 use crate::{AppWindow, PaneRect, TabItem};
+use lotus::cli_target::OpenTarget;
+use lotus::ipc::CliIpcMsg;
 
 /// Maximum thumbnails retained as `slint::Image` inside one tab.
 const MAX_TAB_THUMBS: usize = 200;
@@ -115,9 +117,19 @@ pub(super) struct LastClick {
 pub enum StartupMode {
     Session,
     OpenInSession(Location),
+    OpenTarget { target: OpenTarget, detached: bool },
     Detach(Location),
     DetachSplit(SplitOrientation, Vec<Location>),
     DetachEncoded(String),
+}
+
+fn target_location(target: &OpenTarget) -> (Location, Option<PathBuf>) {
+    match target {
+        OpenTarget::Directory(dir) => (Location::Folder(dir.clone()), None),
+        OpenTarget::File { parent, file } => {
+            (Location::Folder(parent.clone()), Some(file.clone()))
+        }
+    }
 }
 
 /// Whether the user is dragging a tab from the tab strip or a pane header.
@@ -197,7 +209,13 @@ impl Controller {
 
         let detached = matches!(
             mode,
-            StartupMode::Detach(_) | StartupMode::DetachSplit(..) | StartupMode::DetachEncoded(_)
+            StartupMode::Detach(_)
+                | StartupMode::DetachSplit(..)
+                | StartupMode::DetachEncoded(_)
+                | StartupMode::OpenTarget {
+                    detached: true,
+                    ..
+                }
         );
         let mut ctrl = Controller {
             ui: ui.as_weak(),
@@ -240,6 +258,14 @@ impl Controller {
         ui.set_col_size_width(ctrl.config.col_size_width);
         ui.set_show_preview(ctrl.config.show_preview);
 
+        let requested = match &mode {
+            StartupMode::OpenInSession(loc) => Some((loc.clone(), None)),
+            StartupMode::OpenTarget {
+                target,
+                detached: false,
+            } => Some(target_location(target)),
+            _ => None,
+        };
         match mode {
             StartupMode::Detach(loc) => {
                 let tab = ctrl.make_tab(loc);
@@ -267,7 +293,19 @@ impl Controller {
                 }
                 ctrl.active = 0;
             }
-            StartupMode::Session | StartupMode::OpenInSession(_) => {
+            StartupMode::OpenTarget {
+                target,
+                detached: true,
+            } => {
+                let (loc, select) = target_location(&target);
+                let mut tab = ctrl.make_tab(loc);
+                tab.pending_select = select;
+                ctrl.tabs.push(TabGroup::single(tab));
+                ctrl.active = 0;
+            }
+            StartupMode::Session
+            | StartupMode::OpenInSession(_)
+            | StartupMode::OpenTarget { .. } => {
                 // Restore the previous session. Folders are not checked here
                 // (a call like `is_dir()` can block on an offline network drive).
                 let mut entries: Vec<(SplitNode, Vec<Location>)> = ctrl
@@ -277,12 +315,30 @@ impl Controller {
                     .map(|k| decode_session_entry(k))
                     .collect();
                 let mut active = ctrl.config.active_tab;
-                if let StartupMode::OpenInSession(loc) = mode {
+                let (requested_loc, requested_select) = match requested {
+                    Some((loc, select)) => (Some(loc), select),
+                    None => (None, None),
+                };
+                let mut target_pane: Option<(usize, usize)> = None;
+                if let Some(loc) = requested_loc {
                     active = match entries.iter().position(|(_, locs)| locs.contains(&loc)) {
-                        Some(existing) => existing,
+                        Some(existing) => {
+                            if requested_select.is_some() {
+                                target_pane = entries[existing]
+                                    .1
+                                    .iter()
+                                    .position(|candidate| candidate == &loc)
+                                    .map(|pane| (existing, pane));
+                            }
+                            existing
+                        }
                         None => {
                             entries.push((SplitNode::Leaf(0), vec![loc]));
-                            entries.len() - 1
+                            let index = entries.len() - 1;
+                            if requested_select.is_some() {
+                                target_pane = Some((index, 0));
+                            }
+                            index
                         }
                     };
                 }
@@ -295,6 +351,16 @@ impl Controller {
                     ctrl.tabs.push(group);
                 }
                 ctrl.active = active.min(ctrl.tabs.len() - 1);
+                if let Some((group, pane)) = target_pane {
+                    if let Some(group) = ctrl.tabs.get_mut(group) {
+                        group.active_pane = pane.min(group.pane_count() - 1);
+                        if let Some(select) = requested_select {
+                            if let Some(tab) = group.pane_mut(pane) {
+                                tab.pending_select = Some(select);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -344,6 +410,11 @@ impl Controller {
             |ipc| {
                 let mut ok = false;
                 with(|c| ok = c.handle_tab_ipc(ipc));
+                ok
+            },
+            |ipc| {
+                let mut ok = false;
+                with(|c| ok = c.handle_cli_ipc(ipc));
                 ok
             },
             || with(|c| c.on_capture_lost()),
@@ -411,6 +482,45 @@ impl Controller {
         let tab = self.tab_mut();
         tab.go_to(location);
         self.after_location_change();
+    }
+
+    pub(super) fn handle_cli_ipc(&mut self, msg: CliIpcMsg) -> bool {
+        match msg {
+            CliIpcMsg::Activate => {
+                win::system::bring_to_front(self.owner);
+            }
+            CliIpcMsg::Open(target) => {
+                self.open_target(target);
+                win::system::bring_to_front(self.owner);
+            }
+        }
+        true
+    }
+
+    fn open_target(&mut self, target: OpenTarget) {
+        match target {
+            OpenTarget::Directory(dir) => {
+                self.navigate(Location::Folder(dir));
+            }
+            OpenTarget::File { parent, file } => {
+                let same_folder = self.tab().location == Location::Folder(parent.clone());
+                if same_folder {
+                    if !self.tab().loading {
+                        if let Some(row) = self.tab().row_of_path(&file) {
+                            self.tab_mut().press(row, false, false);
+                            self.sync_selection();
+                            self.ui().invoke_ensure_visible(row as i32);
+                            return;
+                        }
+                    }
+                    self.tab_mut().pending_select = Some(file);
+                    self.refresh();
+                } else {
+                    self.navigate(Location::Folder(parent));
+                    self.tab_mut().pending_select = Some(file);
+                }
+            }
+        }
     }
 
     pub(super) fn after_location_change(&mut self) {

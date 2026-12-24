@@ -145,6 +145,26 @@ impl Controller {
         self.sync_path_prompt(false);
     }
 
+    fn path_prompt_input_is_complete_dir(text: &str) -> bool {
+        text.ends_with('/') || text.ends_with('\\')
+    }
+
+    /// After Tab completes a folder path, replace the old segment's candidates
+    /// with the folders inside the completed directory.
+    fn refresh_path_prompt_after_complete(&mut self) {
+        if !self.path_prompt.open
+            || !Self::path_prompt_input_is_complete_dir(&self.path_prompt.input)
+        {
+            return;
+        }
+        self.path_prompt_debounce.stop();
+        self.path_prompt.completion = None;
+        self.path_prompt.status = PromptStatus::Idle;
+        self.sync_path_prompt(false);
+        let gen = self.path_prompt.generation;
+        self.path_prompt_auto_complete(gen);
+    }
+
     fn spawn_auto_drive_scan(&mut self, letter: char) {
         let display_prefix = format!("{letter}:/");
         let root = PathBuf::from(format!("{letter}:\\"));
@@ -236,12 +256,23 @@ impl Controller {
                         && session.candidates.len() > 1
                         && session.candidates[0].kind == CandidateKind::Folder
                 });
-            if extend_to_prefix && self.path_prompt.complete_longest_common_prefix().is_some() {
-                self.sync_path_prompt(true);
-                return;
+            if extend_to_prefix {
+                if let Some(text) = self.path_prompt.complete_longest_common_prefix() {
+                    let complete_dir = Self::path_prompt_input_is_complete_dir(&text);
+                    self.sync_path_prompt(true);
+                    if complete_dir {
+                        self.refresh_path_prompt_after_complete();
+                    }
+                    return;
+                }
             }
-            self.path_prompt.cycle_completion(shift);
-            self.sync_path_prompt(true);
+            if let Some(text) = self.path_prompt.cycle_completion(shift) {
+                let complete_dir = Self::path_prompt_input_is_complete_dir(&text);
+                self.sync_path_prompt(true);
+                if complete_dir {
+                    self.refresh_path_prompt_after_complete();
+                }
+            }
             return;
         }
         match parse_completion_request(&self.path_prompt.input, self.tab().location.folder()) {
@@ -251,8 +282,12 @@ impl Controller {
                 self.sync_path_prompt(false);
             }
             Ok(CompletionRequest::DotSegment { completed }) => {
+                let complete_dir = Self::path_prompt_input_is_complete_dir(&completed);
                 self.path_prompt.set_user_input(completed);
                 self.sync_path_prompt(true);
+                if complete_dir {
+                    self.refresh_path_prompt_after_complete();
+                }
             }
             Ok(CompletionRequest::DriveRoot { letter }) => {
                 let (gen, _cancel) = self.path_prompt.begin_async();
@@ -263,8 +298,13 @@ impl Controller {
                             return;
                         }
                         if exists {
-                            c.path_prompt.set_user_input(format!("{letter}:/"));
+                            let completed = format!("{letter}:/");
+                            let complete_dir = Self::path_prompt_input_is_complete_dir(&completed);
+                            c.path_prompt.set_user_input(completed);
                             c.sync_path_prompt(true);
+                            if complete_dir {
+                                c.refresh_path_prompt_after_complete();
+                            }
                         } else {
                             c.path_prompt.completion = None;
                             c.path_prompt.status =
@@ -297,15 +337,19 @@ impl Controller {
                                 candidates,
                                 total_matches,
                             }) => {
-                                let changed = c
-                                    .path_prompt
-                                    .apply_completion_results(
-                                        display_prefix,
-                                        candidates,
-                                        total_matches,
-                                    )
-                                    .is_some();
+                                let completed = c.path_prompt.apply_completion_results(
+                                    display_prefix,
+                                    candidates,
+                                    total_matches,
+                                );
+                                let changed = completed.is_some();
+                                let complete_dir = completed
+                                    .as_deref()
+                                    .is_some_and(Self::path_prompt_input_is_complete_dir);
                                 c.sync_path_prompt(changed);
+                                if complete_dir {
+                                    c.refresh_path_prompt_after_complete();
+                                }
                             }
                             Err(msg) => {
                                 c.path_prompt.completion = None;
@@ -324,15 +368,23 @@ impl Controller {
             return;
         }
         self.path_prompt_debounce.stop();
-        if self.path_prompt.select_candidate(0).is_some() {
+        if let Some(text) = self.path_prompt.select_candidate(0) {
+            let complete_dir = Self::path_prompt_input_is_complete_dir(&text);
             self.sync_path_prompt(true);
+            if complete_dir {
+                self.refresh_path_prompt_after_complete();
+            }
         }
     }
 
     pub(super) fn path_prompt_candidate_clicked(&mut self, index: usize) {
         self.path_prompt_debounce.stop();
-        if self.path_prompt.select_candidate(index).is_some() {
+        if let Some(text) = self.path_prompt.select_candidate(index) {
+            let complete_dir = Self::path_prompt_input_is_complete_dir(&text);
             self.sync_path_prompt(true);
+            if complete_dir {
+                self.refresh_path_prompt_after_complete();
+            }
         }
     }
 

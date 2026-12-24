@@ -5,6 +5,16 @@ edition = "2021"
 rust-version = "1.88"
 description = "Lotus - a modern, lightweight file manager for Windows"
 publish = false
+default-run = "lotus-gui"
+autobins = false
+
+[[bin]]
+name = "lotus"
+path = "src/bin/lotus.rs"
+
+[[bin]]
+name = "lotus-gui"
+path = "src/main.rs"
 
 [dependencies]
 # Pinned to 1.16: Slint 1.17+ requires Rust 1.92. See DEVELOPMENT.md.
@@ -28,6 +38,7 @@ features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_IO",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Registry",
@@ -44,7 +55,7 @@ features = [
 
 [build-dependencies]
 slint-build = "=1.16.1"
-# Embeds the app icon and version info (ProductName "Lotus") into lotus.exe.
+# Embeds the app icon and version info (ProductName "Lotus") into the executables.
 winresource = "0.1"
 
 [profile.release]

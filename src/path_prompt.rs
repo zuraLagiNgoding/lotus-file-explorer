@@ -796,6 +796,14 @@ mod tests {
             })
         );
         assert_eq!(
+            parse_completion_request("E:/File Azis/", None),
+            Ok(CompletionRequest::Directory {
+                search_dir: PathBuf::from(r"E:\File Azis"),
+                display_prefix: "E:/File Azis/".into(),
+                segment_prefix: String::new(),
+            })
+        );
+        assert_eq!(
             parse_completion_request("E:/File Azis/Cod", None),
             Ok(CompletionRequest::Directory {
                 search_dir: PathBuf::from(r"E:\File Azis"),
@@ -1238,6 +1246,19 @@ mod tests {
             } => {
                 assert_eq!(total_matches, 1);
                 assert_eq!(candidates[0].name, "Über Ordner");
+            }
+            ScanOutcome::Cancelled => panic!("unexpected cancellation"),
+        }
+
+        let all_dirs = scan_matching_dirs(&root, "", MatchMode::Fuzzy, &cancel).unwrap();
+        match all_dirs {
+            ScanOutcome::Matches {
+                candidates,
+                total_matches,
+            } => {
+                assert_eq!(total_matches, 6);
+                assert!(candidates.iter().any(|c| c.name == "File Azis"));
+                assert!(!candidates.iter().any(|c| c.name == "file_not_dir.txt"));
             }
             ScanOutcome::Cancelled => panic!("unexpected cancellation"),
         }
